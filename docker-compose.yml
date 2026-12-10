@@ -13,16 +13,24 @@
 #   docker compose cp web:/app/data/btc_indicators.db ./backup.db
 
 services:
-  # 一次性初始化：首次全量拉取，之后增量；跑完即退出
+  # 一次性初始化：BTC 与 ETH 都跑一次（首次全量，之后增量）；跑完即退出
   init:
     build:
       context: .
       dockerfile: Dockerfile
     image: btc-onchain:latest
     container_name: btc-onchain-init
-    command: ["python", "backend/etl.py", "--mode", "auto"]
+    entrypoint:
+      - sh
+      - -c
+      - |
+        echo "[init] === BTC ==="
+        python backend/etl.py --asset btc --mode auto
+        echo "[init] === ETH ==="
+        python backend/etl.py --asset eth --mode auto
     environment:
       - BTC_DB_PATH=/app/data/btc_indicators.db
+      - ETH_DB_PATH=/app/data/eth_indicators.db
     volumes:
       - btc-data:/app/data
     restart: "no"
@@ -39,6 +47,7 @@ services:
       - "8000:8000"
     environment:
       - BTC_DB_PATH=/app/data/btc_indicators.db
+      - ETH_DB_PATH=/app/data/eth_indicators.db
       - BTC_FRONTEND_DIST=/app/frontend/dist
       - PORT=8000
     volumes:
@@ -62,13 +71,15 @@ services:
       - sh
       - -c
       - |
-        echo "[updater] 每日增量更新已启用（每 24 小时一次）"
+        echo "[updater] 每日增量更新已启用（每 24 小时一次，BTC + ETH）"
         while true; do
           sleep 86400
-          python backend/etl.py --mode auto || echo "[updater] ETL 失败，等待下一个周期"
+          python backend/etl.py --asset btc --mode auto || echo "[updater] BTC ETL 失败，等待下一个周期"
+          python backend/etl.py --asset eth --mode auto || echo "[updater] ETH ETL 失败，等待下一个周期"
         done
     environment:
       - BTC_DB_PATH=/app/data/btc_indicators.db
+      - ETH_DB_PATH=/app/data/eth_indicators.db
     volumes:
       - btc-data:/app/data
     restart: unless-stopped

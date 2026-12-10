@@ -1,6 +1,6 @@
-# 比特币链上指标看板
+# 链上指标看板（BTC / ETH）
 
-一个展示 **42 个比特币链上指标** 的网站：每个指标都有历史图表、当前数值、信号状态、历史表现说明与免责声明。
+一个展示 **比特币与以太坊各 42 个链上指标** 的网站：每个指标都有历史图表、当前数值、信号状态、历史表现说明与免责声明。
 数据全部来自 **Coin Metrics 社区版 API（免费，无需 API Key）**。
 
 > ⚠️ 本项目所有指标均为历史规律总结，**不构成任何投资建议**。加密货币市场具有高度不确定性，过去的表现不代表未来结果。
@@ -9,13 +9,31 @@
 
 ## 功能特性
 
-- **42 个派生指标**，分 6 个层级：价格/时间衍生、供应/市值、实现市值族、矿工族、交易所流、网络活动
-- **18 个原子指标**，每日自动增量更新（北京时间 08:00，GitHub Actions）
+- **双资产支持**：导航栏一键切换 BTC / ETH，可直接分享 `?asset=eth` 链接
+- **各 42 个派生指标**，分 6 个层级：价格/时间衍生、供应/市值、实现市值族、矿工（ETH 为验证者/费用）族、交易所流、网络活动
+- **18 个原子指标**，每日自动增量更新（容器内 updater 每 24 小时，或 GitHub Actions 北京时间 08:00）
 - **图表能力**：时间轴缩放平移、Y 轴对数/线性切换、多指标叠加（价格 + 实现价格等）、历史信号触发位置自动标注
 - **抄底 / 逃顶得分**（各 0–4 分）与条件明细
 - **信号可视化**：买入绿色、卖出红色、中性灰色
 - **响应式**：桌面双列（左列表右详情），移动端单列折叠
 - **性能**：首屏只加载最近 180 天，缩放时异步加载全量；Canvas 渲染
+
+### ETH 相对 BTC 的差异
+
+| 项目 | 说明 |
+|---|---|
+| 数据起点 | 2015-07-30 / 2015-08-08（BTC 为 2009–2010） |
+| 剔除指标 | 算力 3 个（合并后无算力）、S2F 与 S2F 偏离、彩虹带、幂律支撑线 |
+| 新增指标 | 每日出块数、平均出块间隔、单笔交易平均手续费、近似净发行量、年度供应增长率、人均交易笔数、年化发行率（质押收益率近似） |
+| 信号阈值 | 按 ETH 自身历史分布重新标定（BTC 阈值在 ETH 上会误报或永不触发） |
+| L4 层 | 语义从「矿工族」改为「验证者/费用族」 |
+
+> **阈值标定依据**：BTC 的 `MVRV Z-Score > 7` 在 ETH 上永不触发（ETH 历史最高 5.8）；
+> `NVT Signal > 160` 在 ETH 上仅触发过 1 次。这些都按 ETH 实测分布重新标定，
+> 具体数值与对应历史时点见 `backend/indicators_eth.json` 的 `history_note`。
+>
+> **已知局限**：ETH 的 2021-11 顶部未被 Mayer Multiple / MVRV Z-Score / NVT Signal 捕获
+> （当时分别为 1.56 / 2.66 / 63），只有 Pi Cycle Top 与 Puell Multiple 部分命中。
 
 ---
 
@@ -24,9 +42,10 @@
 ```
 crypto_indicator_website/
 ├── backend/
-│   ├── database.py          # 数据库连接与操作封装（SQLite，4 张表）
-│   ├── indicators.json      # 42 个指标元数据配置
-│   ├── indicators_calc.py   # 派生指标计算 + 信号判定 + 得分规则
+│   ├── database.py          # 数据库连接与操作封装（SQLite，4 张表，按资产独立文件）
+│   ├── indicators.json      # BTC 42 个指标元数据配置
+│   ├── indicators_eth.json  # ETH 42 个指标元数据配置
+│   ├── indicators_calc.py   # 派生指标计算 + 信号判定 + 得分规则（按资产选择指标集）
 │   ├── etl.py               # 数据拉取与计算（ETL 管道）
 │   └── main.py              # FastAPI 服务 + 前端静态托管
 ├── frontend/                # React + Vite + ECharts 前端项目
@@ -61,11 +80,13 @@ pip install -r requirements.txt
 ### 2. 拉取数据（首次全量，约 3–5 分钟）
 
 ```bash
-python backend/etl.py            # 自动判断：库空则全量，否则增量
-python backend/etl.py --check    # 数据完整性检查
+python backend/etl.py --asset btc      # 自动判断：库空则全量，否则增量
+python backend/etl.py --asset eth
+python backend/etl.py --asset eth --check    # 数据完整性检查
 ```
 
-首次运行会从 Coin Metrics 拉取 18 个原子指标的全部历史（约 6000 天/指标），并计算 42 个派生指标。
+首次运行会从 Coin Metrics 拉取原子指标的全部历史（BTC 约 6000 天/指标，ETH 约 4100 天），并计算 42 个派生指标。
+两个资产使用**独立的数据库文件**（`data/btc_indicators.db` / `data/eth_indicators.db`），互不影响。
 
 ### 3. 构建前端
 
@@ -129,7 +150,9 @@ docker compose down
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `BTC_DB_PATH` | `data/btc_indicators.db` | SQLite 数据库路径 |
+| `BTC_DB_PATH` | `data/btc_indicators.db` | BTC 的 SQLite 数据库路径 |
+| `ETH_DB_PATH` | `data/eth_indicators.db` | ETH 的 SQLite 数据库路径 |
+| `INDICATORS_DB_DIR` | — | 可选：统一指定两个资产数据库所在目录 |
 | `BTC_FRONTEND_DIST` | `frontend/dist` | 前端构建产物目录 |
 | `PORT` | `8000` | API 服务端口 |
 | `VITE_API_BASE` | `/api` | 前端请求的 API 前缀（构建时注入） |
@@ -140,8 +163,11 @@ docker compose down
 
 ## API 一览
 
+所有端点均支持 `?asset=btc|eth`（缺省 `btc`）；传入未知资产返回 400。
+
 | 端点 | 说明 |
 |---|---|
+| `GET /api/assets` | 可用资产列表与是否已就绪（前端据此显示切换器） |
 | `GET /api/indicators` | 全部指标元数据（支持 `?layer=L3` 过滤） |
 | `GET /api/indicators/{id}` | 单个指标元数据 |
 | `GET /api/indicators/{id}/data` | 单指标时序，支持 `start_date` / `end_date` / `frequency=daily\|weekly\|monthly` / `limit` |
@@ -239,7 +265,7 @@ git push -u origin main
 
 ## 扩展计划
 
-- 第二期：ETH 链上指标
+- ~~第二期：ETH 链上指标~~ ✅ 已完成（2026-12-10）
 - 第三期：CDD 族指标（需全节点数据源）
 - 第四期：用户自定义指标组合
 
@@ -251,6 +277,7 @@ git push -u origin main
 本站不提供任何形式的财务建议，所有内容仅供参考学习。交易风险自负。
 
 特殊指标额外警告：
-- **Stock-to-Flow**：该模型已被多次证伪，请谨慎参考。
-- **Rainbow Chart**：本图表为视觉娱乐工具，不具备统计学意义。
-- **Pi Cycle Top**：该指标在 2021 年周期中出现偏移，未来可能失效。
+- **Stock-to-Flow**：该模型已被多次证伪，请谨慎参考（仅 BTC，ETH 已移除）。
+- **Rainbow Chart**：本图表为视觉娱乐工具，不具备统计学意义（仅 BTC，ETH 已移除）。
+- **Pi Cycle Top**：该指标在 2021 年周期中出现偏移，未来可能失效；
+  ETH 上仅捕获 2/4 次周期顶部，可靠性低于 BTC。

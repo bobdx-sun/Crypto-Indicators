@@ -33,6 +33,64 @@ DEFAULT_DB_PATH = DATA_DIR / "btc_indicators.db"
 # 允许通过环境变量覆盖（Docker / CI 场景）
 DB_PATH = Path(os.environ.get("BTC_DB_PATH", DEFAULT_DB_PATH))
 
+# --------------------------------------------------------------------------
+# 多资产支持（BTC / ETH）
+# --------------------------------------------------------------------------
+# 设计取舍：每个资产使用独立的 SQLite 文件，而不是在表里加 asset 列。
+# 原因：
+#   1. 现有 BTC 库结构零改动 —— 不存在迁移失败导致线上库损坏的风险；
+#   2. 两个资产的 ETL 可以互不干扰地独立运行（定时任务错峰即可）；
+#   3. 指标元数据本身就按资产不同（ETH 没有算力类指标），独立文件更直观。
+# 代价：无法用一条 SQL 跨资产查询 —— 本项目没有这个需求。
+
+SUPPORTED_ASSETS = ("btc", "eth")
+DEFAULT_ASSET = "btc"
+
+
+def db_path_for(asset: str = DEFAULT_ASSET) -> Path:
+    """
+    返回某资产的数据库路径。
+
+    环境变量优先级：
+      1. BTC_DB_PATH / ETH_DB_PATH  —— 指定资产的显式路径（Docker compose 用）
+      2. INDICATORS_DB_DIR          —— 指定目录（容器内数据卷）
+      3. 默认 data/{asset}_indicators.db
+
+    BTC 额外保留旧行为：未设置 BTC_DB_PATH 时使用 BTC_DB_PATH 的历史默认值，
+    保证现有部署不受影响。
+    """
+    a = (asset or DEFAULT_ASSET).lower()
+    if a not in SUPPORTED_ASSETS:
+        raise ValueError(f"不支持的资产: {asset!r}（可选: {', '.join(SUPPORTED_ASSETS)}）")
+
+    explicit = os.environ.get(f"{a.upper()}_DB_PATH")
+    if explicit:
+        return Path(explicit)
+
+    data_dir = os.environ.get("INDICATORS_DB_DIR")
+    if data_dir:
+        return Path(data_dir) / f"{a}_indicators.db"
+
+    return DATA_DIR / f"{a}_indicators.db"
+
+
+def asset_has_data(asset: str = DEFAULT_ASSET) -> bool:
+    """该资产的库是否已存在且有派生指标数据（用于前端判断是否展示切换器）。"""
+    path = db_path_for(asset)
+    if not path.exists():
+        return False
+    try:
+        conn = _connect(path)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM derived_indicators"
+            ).fetchone()
+            return bool(row and row["n"] > 0)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+
 SCHEMA_SQL = """
 -- §4.1 原子数据表 ---------------------------------------------------------
 CREATE TABLE IF NOT EXISTS raw_metrics (

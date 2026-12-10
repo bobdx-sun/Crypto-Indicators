@@ -21,6 +21,45 @@ AVG_CAP_START = pd.Timestamp("2010-07-18")
 # 规格书 §3.1：幂律回归的天数起点
 POWER_LAW_START = pd.Timestamp("2009-01-03")
 
+# --------------------------------------------------------------------------
+# 多资产起点（BTC / ETH）
+# --------------------------------------------------------------------------
+# 平均市值（Delta Cap 的基础）与幂律回归都依赖「创世起点」，必须按资产取值：
+# BTC 沿用规格书给定的 2010-07-18 / 2009-01-03；
+# ETH 取 Coin Metrics 实际有价格与市值数据的首日 2015-08-08。
+ASSET_STARTS: dict[str, dict[str, pd.Timestamp]] = {
+    "btc": {
+        "avg_cap": AVG_CAP_START,
+        "power_law": POWER_LAW_START,
+    },
+    "eth": {
+        "avg_cap": pd.Timestamp("2015-08-08"),
+        "power_law": pd.Timestamp("2015-07-30"),
+    },
+}
+
+# 当前计算使用的资产。compute_all / build_signal_context 会按需切换，
+# 函数内部统一通过 _start() 读取，避免在 40+ 个计算函数签名里透传资产参数。
+_CURRENT_ASSET = "btc"
+
+
+def set_current_asset(asset: str) -> None:
+    """设置后续计算使用的资产（影响平均市值/幂律起点）。"""
+    global _CURRENT_ASSET
+    a = (asset or "btc").lower()
+    if a not in ASSET_STARTS:
+        raise ValueError(f"不支持的资产: {asset!r}")
+    _CURRENT_ASSET = a
+
+
+def get_current_asset() -> str:
+    return _CURRENT_ASSET
+
+
+def _start(kind: str) -> pd.Timestamp:
+    """按当前资产取起点。"""
+    return ASSET_STARTS[_CURRENT_ASSET][kind]
+
 
 # --------------------------------------------------------------------------
 # 工具函数
@@ -84,11 +123,13 @@ def calc_pi_cycle_top(df: pd.DataFrame) -> pd.Series:
 
 def _power_law_fit(price: pd.Series):
     """
-    对 log10(price) ~ log10(days_since_2009-01-03) 做最小二乘线性回归。
+    对 log10(price) ~ log10(days_since_start) 做最小二乘线性回归。
     返回 (回归预测价格序列, 残差标准差 σ)。
+    起点按当前资产取（BTC 2009-01-03 / ETH 2015-07-30）。
     """
     idx = price.index
-    days = np.asarray((idx - POWER_LAW_START).days, dtype="float64")
+    start = _start("power_law")
+    days = np.asarray((idx - start).days, dtype="float64")
     vals = price.to_numpy(dtype="float64")
     valid = np.isfinite(vals) & (vals > 0) & (days > 0)
     if valid.sum() < 100:
@@ -224,12 +265,14 @@ def calc_s2f_deviation(df: pd.DataFrame) -> pd.Series:
 def calc_avg_market_cap(df: pd.DataFrame) -> pd.Series:
     """
     公式：cumsum(CapMrktCurUSD) / days_from_start —— 规格书 §3.2-16
-    起点固定为 2010-07-18（规格书 §3.3-22 要求）。
+    起点按当前资产取：BTC 固定 2010-07-18（规格书 §3.3-22 要求），
+    ETH 取 2015-08-08（Coin Metrics 首个有市值数据的日期）。
     """
+    start = _start("avg_cap")
     cap = _col(df, "CapMrktCurUSD")
-    cap = cap.where(cap.index >= AVG_CAP_START)
+    cap = cap.where(cap.index >= start)
     cum = cap.fillna(0.0).cumsum()
-    days = np.asarray((cap.index - AVG_CAP_START).days, dtype="float64")
+    days = np.asarray((cap.index - start).days, dtype="float64")
     days = pd.Series(np.where(days > 0, days, np.nan), index=cap.index)
     return _safe_div(cum, days)
 
@@ -415,6 +458,67 @@ def calc_price_address_divergence(df: pd.DataFrame) -> pd.Series:
 
 
 # --------------------------------------------------------------------------
+# ETH 专属指标
+# --------------------------------------------------------------------------
+# 设计说明：社区版 Coin Metrics 对 ETH 不提供质押量、SplyBurntNtv（销毁量）、
+# GasUsedTotNtv 等字段（已实测 401/不存在），因此这里只用可得的 BlkCnt、
+# FeeTotNtv、IssTotNtv 组合出 ETH 特有视角，并在元数据中注明数据限制。
+
+# ETH 合并（The Merge）日期：PoW → PoS。此前后区块间隔与发行量口径完全不同。
+ETH_MERGE_DATE = pd.Timestamp("2022-09-15")
+
+
+def calc_block_count(df: pd.DataFrame) -> pd.Series:
+    """公式：BlkCnt —— 每日出块数（ETH 专属）"""
+    return _col(df, "BlkCnt")
+
+
+def calc_block_interval(df: pd.DataFrame) -> pd.Series:
+    """
+    公式：86400 / BlkCnt —— 平均出块间隔（秒）。
+    合并前约 13-14 秒且波动大，合并后稳定在 12 秒（固定 slot）。
+    """
+    return _safe_div(pd.Series(86400.0, index=df.index), _col(df, "BlkCnt"))
+
+
+def calc_fee_per_tx_usd(df: pd.DataFrame) -> pd.Series:
+    """公式：(FeeTotNtv * PriceUSD) / TxCnt —— 单笔交易平均手续费（USD）"""
+    fees_usd = _col(df, "FeeTotNtv") * _col(df, "PriceUSD")
+    return _safe_div(fees_usd, _col(df, "TxCnt"))
+
+
+def calc_net_issuance(df: pd.DataFrame) -> pd.Series:
+    """
+    公式：IssTotNtv - FeeTotNtv —— 近似净发行量（ETH）。
+    注意：EIP-1559 之后大部分手续费被销毁，这里用「发行 - 手续费」近似净增发，
+    因社区版无 SplyBurntNtv 精确销毁量，实际净发行会略高于此近似值。
+    合并后常为负值（销毁 > 发行），即通缩。
+    """
+    return _col(df, "IssTotNtv") - _col(df, "FeeTotNtv")
+
+
+def calc_supply_growth_1y(df: pd.DataFrame) -> pd.Series:
+    """公式：SplyCur / SplyCur.shift(365) - 1 —— 年度供应增长率（%）"""
+    sply = _col(df, "SplyCur")
+    return (_safe_div(sply, sply.shift(365)) - 1.0) * 100.0
+
+
+def calc_tx_per_active_address(df: pd.DataFrame) -> pd.Series:
+    """公式：TxCnt / AdrActCnt —— 人均交易笔数（网络活跃度密度）"""
+    return _safe_div(_col(df, "TxCnt"), _col(df, "AdrActCnt"))
+
+
+def calc_staking_like_ratio(df: pd.DataFrame) -> pd.Series:
+    """
+    公式：IssTotNtv * 365 / SplyCur —— 年化发行率（%），即「质押收益率近似」。
+    ETH 转 PoS 后 IssTotNtv 全部来自质押奖励，因此该值近似等于质押年化收益率。
+    合并前该值为 PoW 挖矿发行率，两者不可直接比较。
+    """
+    iss = _col(df, "IssTotNtv").rolling(7, min_periods=1).mean()
+    return _safe_div(iss * 365.0, _col(df, "SplyCur")) * 100.0
+
+
+# --------------------------------------------------------------------------
 # 注册表：indicator_id -> 计算函数
 # --------------------------------------------------------------------------
 
@@ -469,21 +573,130 @@ CALCULATORS: dict[str, Callable[[pd.DataFrame], pd.Series]] = {
     "price_address_divergence": calc_price_address_divergence,
 }
 
+# --------------------------------------------------------------------------
+# ETH 专属注册表 + 按资产选择指标集
+# --------------------------------------------------------------------------
+
+ETH_ONLY_CALCULATORS: dict[str, Callable[[pd.DataFrame], pd.Series]] = {
+    "block_count": calc_block_count,
+    "block_interval": calc_block_interval,
+    "fee_per_tx_usd": calc_fee_per_tx_usd,
+    "net_issuance": calc_net_issuance,
+    "supply_growth_1y": calc_supply_growth_1y,
+    "tx_per_active_address": calc_tx_per_active_address,
+    "staking_like_ratio": calc_staking_like_ratio,
+}
+
+# ETH 不适用的 BTC 专属指标：
+#   - 算力族 3 个：ETH 合并后无算力概念，HashRate 字段为空
+#   - S2F / S2F 偏离：S2F 模型基于 BTC 2100 万硬顶与减半机制，ETH 供应无上限且已转 PoS
+#   - 彩虹带 / 幂律支撑线：模型系数由 BTC 全历史拟合，ETH 样本仅 ~10 年，
+#     彩虹带宽度为人为设定，对 ETH 无统计意义（与用户确认后移除）
+ETH_EXCLUDED = {
+    "hashrate",
+    "hash_ribbon",
+    "hashrate_momentum",
+    "stock_to_flow",
+    "s2f_deviation",
+    "rainbow_chart",
+    "power_law_support",
+}
+
+
+def calculators_for(asset: str = "btc") -> dict[str, Callable[[pd.DataFrame], pd.Series]]:
+    """返回某资产应计算的指标集。"""
+    a = (asset or "btc").lower()
+    if a == "eth":
+        out = {k: v for k, v in CALCULATORS.items() if k not in ETH_EXCLUDED}
+        out.update(ETH_ONLY_CALCULATORS)
+        return out
+    return dict(CALCULATORS)
+
 
 # --------------------------------------------------------------------------
 # 信号判定（§7 信号可视化：buy 绿 / sell 红 / neutral 灰）
 # --------------------------------------------------------------------------
 
-def judge_signal(indicator_id: str, value: float, ctx: dict) -> str | None:
+# ETH 专属阈值。
+# BTC 的阈值来自规格书 §3；ETH 波动幅度显著更大（历史最大 Mayer 约 7.3，
+# 而 BTC 约 2.4-3），直接套用 BTC 阈值会导致 ETH 长期误报或永不触发。
+# 以下数值按 ETH 自身历史分布标定（分位数 + 实际顶部/底部时点取值），
+# 对应关系见 indicators_eth.json 的 history_note。
+#   标定依据（ETH 2015-08 ~ 2026-12）：
+#     mayer      顶部 7.31/3.37/2.77/1.56   底部 0.27/0.62/0.73   p10=0.65
+#     mvrv_z     顶部 5.68/4.08/4.43/2.66   底部 -0.76/-0.49/-0.38
+#     puell      顶部 10.8/5.30/7.19/2.82   底部 0.15/0.61/0.08
+#     nvt_signal 顶部 157/98/63/47          底部 25.7/11.8/21.2   p90=98.9
+ETH_THRESHOLDS = {
+    "mayer_buy": 0.75,      # 覆盖三次底部（0.27/0.62/0.73）
+    "mayer_sell": 3.0,      # 捕获 2017-06 与 2018-01 顶部；2021-11 未捕获（仅 1.56）
+    "mvrv_z_sell": 4.0,     # BTC 阈值 7 在 ETH 上永不触发（ETH 最高 5.8）
+    "volatility_buy": 110,  # 覆盖三次底部（114/231/127）
+    "max_drawdown_buy": -88,
+    "momentum_buy": -45,
+    "momentum_sell": 80,
+    "puell_buy": 0.4,       # 覆盖 2018-12 与 2022-11 底部
+    "puell_sell": 5.0,      # 捕获 3/4 个顶部
+    "nvt_buy": 40,          # 覆盖三次底部
+    "nvt_sell": 90,         # 捕获 2017-06 与 2018-01；BTC 阈值 160 在 ETH 上仅触发 1 次
+}
+
+def judge_signal(indicator_id: str, value: float, ctx: dict,
+                 asset: str = "btc") -> str | None:
     """
     返回 'buy' / 'sell' / 'neutral' / None。
     ctx 为同日上下文（价格、实现价格等），用于需要跨指标比较的判定。
     阈值全部来自规格书 §3 各条目的「信号」字段。
+
+    asset 参数：部分阈值是 BTC 专属的（如 Mayer Multiple > 2.4），
+    ETH 因波动幅度更大使用独立阈值，见 ETH_THRESHOLDS。
     """
     if value is None or not np.isfinite(value):
         return None
 
+    asset = (asset or "btc").lower()
     price = ctx.get("PriceUSD")
+
+    # ---- ETH 专属指标 ----
+    if indicator_id == "block_interval":
+        # 合并后稳定 12s；显著偏离说明出块异常
+        if value > 20:
+            return "sell"
+        return "neutral"
+
+    if indicator_id == "net_issuance":
+        # 净发行为负 = 销毁大于发行 = 通缩
+        return "buy" if value < 0 else "neutral"
+
+    if indicator_id == "fee_per_tx_usd":
+        if value > 20:
+            return "sell"      # 单笔手续费过高 = 网络拥堵
+        if value < 0.5:
+            return "buy"       # 网络空闲
+        return "neutral"
+
+    if indicator_id == "supply_growth_1y":
+        if value < 0:
+            return "buy"       # 供应收缩
+        if value > 3:
+            return "sell"      # 高通胀
+        return "neutral"
+
+    if indicator_id == "tx_per_active_address":
+        if value < 1.5:
+            return "buy"
+        if value > 6:
+            return "sell"
+        return "neutral"
+
+    # ---- 通用指标：按资产取阈值 ----
+    if indicator_id == "mayer_multiple":
+        th = ETH_THRESHOLDS if asset == "eth" else {}
+        if value < th.get("mayer_buy", 0.8):
+            return "buy"
+        if value > th.get("mayer_sell", 2.4):
+            return "sell"
+        return "neutral"
 
     if indicator_id == "ma_200w":
         if price is not None and np.isfinite(price) and price <= value * 1.15:
@@ -519,14 +732,16 @@ def judge_signal(indicator_id: str, value: float, ctx: dict) -> str | None:
         return "neutral"
 
     if indicator_id == "volatility_30d":
-        if value >= 80:
+        th = ETH_THRESHOLDS if asset == "eth" else {}
+        if value >= th.get("volatility_buy", 80):
             return "buy"      # 极端高波动 = 底部特征
         if value <= 35:
             return "neutral"
         return "neutral"
 
     if indicator_id == "max_drawdown":
-        if value <= -80:
+        th = ETH_THRESHOLDS if asset == "eth" else {}
+        if value <= th.get("max_drawdown_buy", -80):
             return "buy"
         if value >= -5:
             return "sell"
@@ -547,9 +762,10 @@ def judge_signal(indicator_id: str, value: float, ctx: dict) -> str | None:
         return "neutral"
 
     if indicator_id == "price_momentum_30d":
-        if value <= -30:
+        th = ETH_THRESHOLDS if asset == "eth" else {}
+        if value <= th.get("momentum_buy", -30):
             return "buy"
-        if value >= 50:
+        if value >= th.get("momentum_sell", 50):
             return "sell"
         return "neutral"
 
@@ -572,9 +788,10 @@ def judge_signal(indicator_id: str, value: float, ctx: dict) -> str | None:
         return "neutral"
 
     if indicator_id == "mvrv_zscore":
+        th = ETH_THRESHOLDS if asset == "eth" else {}
         if value <= 0:
             return "buy"
-        if value > 7:
+        if value > th.get("mvrv_z_sell", 7):
             return "sell"
         return "neutral"
 
@@ -591,9 +808,10 @@ def judge_signal(indicator_id: str, value: float, ctx: dict) -> str | None:
         return "neutral"
 
     if indicator_id == "puell_multiple":
-        if value < 0.5:
+        th = ETH_THRESHOLDS if asset == "eth" else {}
+        if value < th.get("puell_buy", 0.5):
             return "buy"
-        if value > 4:
+        if value > th.get("puell_sell", 4):
             return "sell"
         return "neutral"
 
@@ -631,9 +849,10 @@ def judge_signal(indicator_id: str, value: float, ctx: dict) -> str | None:
         return "neutral"
 
     if indicator_id == "nvt_signal":
-        if value < 45:
+        th = ETH_THRESHOLDS if asset == "eth" else {}
+        if value < th.get("nvt_buy", 45):
             return "buy"
-        if value > 150:
+        if value > th.get("nvt_sell", 150):
             return "sell"
         return "neutral"
 
@@ -748,13 +967,18 @@ def compute_scores(latest_values: dict[str, float], price: float | None) -> dict
 # 批量计算
 # --------------------------------------------------------------------------
 
-def compute_all(df: pd.DataFrame) -> dict[str, pd.Series]:
+def compute_all(df: pd.DataFrame,
+                calculators: dict[str, Callable[[pd.DataFrame], pd.Series]] | None = None,
+                asset: str = "btc") -> dict[str, pd.Series]:
     """
-    基于原子指标宽表计算全部 42 个派生指标。
+    基于原子指标宽表计算派生指标。
+    calculators 缺省时按 asset 选择指标集（BTC 42 个 / ETH 42 个含专属）。
     单个指标失败不影响其他指标（§11.3 错误容忍）。
     """
+    if calculators is None:
+        calculators = calculators_for(asset)
     out: dict[str, pd.Series] = {}
-    for iid, fn in CALCULATORS.items():
+    for iid, fn in calculators.items():
         try:
             s = fn(df)
             if not isinstance(s, pd.Series):
@@ -766,12 +990,17 @@ def compute_all(df: pd.DataFrame) -> dict[str, pd.Series]:
     return out
 
 
-def build_signal_context(df: pd.DataFrame) -> pd.DataFrame:
+def build_signal_context(df: pd.DataFrame, asset: str = "btc") -> pd.DataFrame:
     """构建信号判定所需的同日上下文（价格、市值、幂律上下轨）。"""
     ctx = pd.DataFrame(index=df.index)
     ctx["PriceUSD"] = _col(df, "PriceUSD")
     ctx["CapMrktCurUSD"] = _col(df, "CapMrktCurUSD")
-    bands = calc_power_law_bands(df)
-    ctx["power_law_lower"] = bands["lower"]
-    ctx["power_law_upper"] = bands["upper"]
+    # 幂律上下轨仅 BTC 使用（ETH 已移除幂律/彩虹带指标），跳过可省一次全量回归
+    if asset == "btc":
+        bands = calc_power_law_bands(df)
+        ctx["power_law_lower"] = bands["lower"]
+        ctx["power_law_upper"] = bands["upper"]
+    else:
+        ctx["power_law_lower"] = np.nan
+        ctx["power_law_upper"] = np.nan
     return ctx

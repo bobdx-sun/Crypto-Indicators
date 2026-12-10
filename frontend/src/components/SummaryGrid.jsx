@@ -13,7 +13,10 @@ function signalLabel(status) {
   return null
 }
 
-export default function SummaryGrid({ indicators, onSelect, disclaimer }) {
+export default function SummaryGrid({ indicators, onSelect, disclaimer, layers }) {
+  // 层级说明由后端按资产返回（ETH 的 L4 语义不同），缺省回落到本地定义
+  const layerLabels = layers || LAYER_LABELS
+
   // 按层级分组展示
   const groups = {}
   for (const ind of indicators) {
@@ -28,7 +31,7 @@ export default function SummaryGrid({ indicators, onSelect, disclaimer }) {
         <section className="summary-layer" key={layerId}>
           <h2 className="section-title">
             <span className="layer-tag">{layerId}</span>
-            {LAYER_LABELS[layerId]?.name || layerId}
+            {layerLabels[layerId]?.name || layerId}
             <span className="section-count">{items.length} 个指标</span>
           </h2>
           <div className="card-grid">

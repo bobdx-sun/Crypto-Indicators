@@ -39,9 +39,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIST = Path(os.environ.get("BTC_FRONTEND_DIST", BASE_DIR / "frontend" / "dist"))
 
 app = FastAPI(
-    title="比特币链上指标 API",
+    title="链上指标 API（BTC / ETH）",
     description="数据来源：Coin Metrics Community API。本站不提供任何投资建议。",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 app.add_middleware(
@@ -58,6 +58,12 @@ DISCLAIMER_CARD = ("⚠️ 本指标仅为历史规律总结，不构成任何�
 DISCLAIMER_FOOTER = ("数据来源：Coin Metrics Community API。"
                      "本站不提供任何形式的财务建议，所有内容仅供参考学习。交易风险自负。")
 
+# 资产展示信息（前端切换器用）
+ASSETS = {
+    "btc": {"id": "btc", "symbol": "BTC", "name_cn": "比特币", "name_en": "Bitcoin"},
+    "eth": {"id": "eth", "symbol": "ETH", "name_cn": "以太坊", "name_en": "Ethereum"},
+}
+
 LAYERS = {
     "L1": {"name": "价格/时间衍生", "desc": "纯粹由价格序列导出的趋势与风险指标"},
     "L2": {"name": "供应/市值", "desc": "总量、增发与稀缺性度量"},
@@ -67,10 +73,33 @@ LAYERS = {
     "L6": {"name": "网络活动", "desc": "链上使用强度与估值比率"},
 }
 
+# ETH 的 L4 语义与 BTC 不同（无矿工，改为验证者/质押与费用），单独给描述
+LAYERS_ETH = {
+    "L4": {"name": "验证者/费用族", "desc": "质押奖励、手续费与出块节律（ETH 无算力）"},
+}
+
 
 # --------------------------------------------------------------------------
 # 工具
 # --------------------------------------------------------------------------
+
+def _resolve_asset(asset: str | None) -> str:
+    """校验并归一化 asset 查询参数。未知资产返回 400 而不是静默回落。"""
+    a = (asset or db.DEFAULT_ASSET).lower()
+    if a not in ASSETS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的资产: {asset!r}（可选: {', '.join(ASSETS)}）",
+        )
+    return a
+
+
+def _layers_for(asset: str) -> dict:
+    """返回该资产的层级说明（ETH 的 L4 描述不同）。"""
+    if asset == "eth":
+        return {**LAYERS, **LAYERS_ETH}
+    return LAYERS
+
 
 def _clean(v: Any) -> Any:
     """把 NaN / inf 转成 None，保证 JSON 可序列化。"""
@@ -81,13 +110,13 @@ def _clean(v: Any) -> Any:
     return v
 
 
-def _latest_price(on_date: str | None = None) -> float | None:
+def _latest_price(asset: str = db.DEFAULT_ASSET, on_date: str | None = None) -> float | None:
     """
-    取 BTC 价格。on_date 指定时取该日价格，
+    取资产价格。on_date 指定时取该日价格，
     用于让「价格 vs 实现价格」这类比较落在同一天上
     （Coin Metrics 各字段更新进度不同，最新价可能比 MVRV 早一天）。
     """
-    with db.get_conn() as conn:
+    with db.get_conn(db.db_path_for(asset)) as conn:
         if on_date:
             row = conn.execute(
                 "SELECT value FROM raw_metrics WHERE metric = 'PriceUSD' AND date = ?",
@@ -102,19 +131,21 @@ def _latest_price(on_date: str | None = None) -> float | None:
     return _clean(row["value"]) if row else None
 
 
-def _latest_values() -> tuple[str | None, dict[str, float | None], float | None, float | None]:
+def _latest_values(asset: str = db.DEFAULT_ASSET
+                   ) -> tuple[str | None, dict[str, float | None], float | None, float | None]:
     """
     返回 (摘要日期, 各指标最新值, 最新价格, 评分用价格)。
     评分用价格取 realised_price 所在日期的价格，保证同日比较。
     """
-    snap = db.get_latest_snapshot()
+    db_path = db.db_path_for(asset)
+    snap = db.get_latest_snapshot(db_path)
     # 各指标更新进度不一，取其中最新的日期作为摘要日期
     dates = [r["date"] for r in snap if r.get("date")]
     date = max(dates) if dates else None
     values = {r["indicator_id"]: _clean(r["value"]) for r in snap}
-    price = _latest_price()
+    price = _latest_price(asset)
     rp_date = next((r["date"] for r in snap if r["indicator_id"] == "realised_price"), None)
-    score_price = _latest_price(rp_date) if rp_date else price
+    score_price = _latest_price(asset, rp_date) if rp_date else price
     return date, values, price, score_price
 
 
@@ -123,26 +154,46 @@ def _latest_values() -> tuple[str | None, dict[str, float | None], float | None,
 # --------------------------------------------------------------------------
 
 @app.get("/api/health")
-def health() -> dict:
-    runs = db.get_recent_runs(1)
+def health(asset: str | None = Query(None, description="btc | eth，缺省 btc")) -> dict:
+    a = _resolve_asset(asset)
+    db_path = db.db_path_for(a)
+    runs = db.get_recent_runs(1, db_path)
     return {
         "status": "ok",
-        "latest_date": db.get_latest_date(),
+        "asset": a,
+        "latest_date": db.get_latest_date(db_path),
         "last_etl": runs[0] if runs else None,
-        "indicator_count": len(db.list_indicators()),
+        "indicator_count": len(db.list_indicators(db_path)),
         "server_time": datetime.now().isoformat(timespec="seconds"),
     }
 
 
+@app.get("/api/assets")
+def get_assets() -> dict:
+    """可用资产列表及其是否已就绪（前端据此决定是否显示切换器）。"""
+    items = []
+    for aid, meta in ASSETS.items():
+        items.append({
+            **meta,
+            "available": db.asset_has_data(aid),
+            "latest_date": db.get_latest_date(db.db_path_for(aid)) if db.asset_has_data(aid) else None,
+        })
+    return {"count": len(items), "default": db.DEFAULT_ASSET, "assets": items}
+
+
 @app.get("/api/indicators")
-def get_indicators(layer: str | None = Query(None, description="按层级过滤，如 L3")) -> dict:
+def get_indicators(layer: str | None = Query(None, description="按层级过滤，如 L3"),
+                   asset: str | None = Query(None, description="btc | eth，缺省 btc")) -> dict:
     """§6 返回所有指标元数据列表。"""
-    items = db.list_indicators()
+    a = _resolve_asset(asset)
+    db_path = db.db_path_for(a)
+    items = db.list_indicators(db_path)
     if layer:
         items = [i for i in items if i["layer"] == layer.upper()]
     return {
+        "asset": a,
         "count": len(items),
-        "layers": LAYERS,
+        "layers": _layers_for(a),
         "disclaimer_card": DISCLAIMER_CARD,
         "disclaimer_footer": DISCLAIMER_FOOTER,
         "indicators": items,
@@ -150,11 +201,14 @@ def get_indicators(layer: str | None = Query(None, description="按层级过滤�
 
 
 @app.get("/api/indicators/{indicator_id}")
-def get_indicator(indicator_id: str) -> dict:
-    meta = db.get_indicator_meta(indicator_id)
+def get_indicator(indicator_id: str,
+                  asset: str | None = Query(None, description="btc | eth，缺省 btc")) -> dict:
+    a = _resolve_asset(asset)
+    meta = db.get_indicator_meta(indicator_id, db.db_path_for(a))
     if not meta:
         raise HTTPException(status_code=404, detail=f"指标不存在: {indicator_id}")
     meta["disclaimer"] = DISCLAIMER_CARD
+    meta["asset"] = a
     return meta
 
 
@@ -165,13 +219,16 @@ def get_indicator_data(
     end_date: str | None = Query(None, description="YYYY-MM-DD"),
     frequency: str = Query("daily", description="daily | weekly | monthly"),
     limit: int | None = Query(None, ge=1, le=100000),
+    asset: str | None = Query(None, description="btc | eth，缺省 btc"),
 ) -> dict:
     """§6 单指标时序：{ indicator_id, data: [{date, value, signal_status}] }"""
-    meta = db.get_indicator_meta(indicator_id)
+    a = _resolve_asset(asset)
+    db_path = db.db_path_for(a)
+    meta = db.get_indicator_meta(indicator_id, db_path)
     if not meta:
         raise HTTPException(status_code=404, detail=f"指标不存在: {indicator_id}")
 
-    rows = db.get_indicator_series(indicator_id, start_date, end_date)
+    rows = db.get_indicator_series(indicator_id, start_date, end_date, db_path)
 
     if frequency in ("weekly", "monthly"):
         rule = "W-SUN" if frequency == "weekly" else "ME"
@@ -193,6 +250,7 @@ def get_indicator_data(
         rows = rows[-limit:]
 
     return {
+        "asset": a,
         "indicator_id": indicator_id,
         "name_cn": meta["name_cn"],
         "name_en": meta["name_en"],
@@ -206,9 +264,11 @@ def get_indicator_data(
 
 
 @app.get("/api/summary")
-def get_summary() -> dict:
+def get_summary(asset: str | None = Query(None, description="btc | eth，缺省 btc")) -> dict:
     """§6 首页仪表盘：最新一天所有指标值与信号状态。"""
-    snap = db.get_latest_snapshot()
+    a = _resolve_asset(asset)
+    db_path = db.db_path_for(a)
+    snap = db.get_latest_snapshot(db_path)
     items = []
     for r in snap:
         try:
@@ -236,15 +296,17 @@ def get_summary() -> dict:
             "display_order": r["display_order"],
         })
 
-    date, values, price, score_price = _latest_values()
+    date, values, price, score_price = _latest_values(a)
     scores = compute_scores({k: v for k, v in values.items() if v is not None}, score_price)
 
     return {
+        "asset": a,
+        "asset_info": ASSETS[a],
         "date": date,
         "price_usd": price,
         "score_price_usd": score_price,
         "count": len(items),
-        "layers": LAYERS,
+        "layers": _layers_for(a),
         "bottom_score": scores["bottom"],
         "top_score": scores["top"],
         "disclaimer_card": DISCLAIMER_CARD,
@@ -254,35 +316,42 @@ def get_summary() -> dict:
 
 
 @app.get("/api/bottom-score")
-def get_bottom_score() -> dict:
+def get_bottom_score(asset: str | None = Query(None, description="btc | eth，缺省 btc")) -> dict:
     """§6 抄底得分（0-4）"""
-    date, values, price, score_price = _latest_values()
+    a = _resolve_asset(asset)
+    date, values, price, score_price = _latest_values(a)
     scores = compute_scores({k: v for k, v in values.items() if v is not None}, score_price)
-    return {"date": date, "price_usd": score_price, **scores["bottom"]}
+    return {"asset": a, "date": date, "price_usd": score_price, **scores["bottom"]}
 
 
 @app.get("/api/top-score")
-def get_top_score() -> dict:
+def get_top_score(asset: str | None = Query(None, description="btc | eth，缺省 btc")) -> dict:
     """§6 逃顶得分（0-4）"""
-    date, values, price, score_price = _latest_values()
+    a = _resolve_asset(asset)
+    date, values, price, score_price = _latest_values(a)
     scores = compute_scores({k: v for k, v in values.items() if v is not None}, score_price)
-    return {"date": date, "price_usd": score_price, **scores["top"]}
+    return {"asset": a, "date": date, "price_usd": score_price, **scores["top"]}
 
 
 @app.get("/api/overlays/{indicator_id}")
 def get_overlays(indicator_id: str,
                  start_date: str | None = None,
-                 end_date: str | None = None) -> dict:
+                 end_date: str | None = None,
+                 asset: str | None = Query(None, description="btc | eth，缺省 btc")) -> dict:
     """
     §7 允许叠加其他指标（如 价格 + 实现价格）。
     返回与该指标同期的对比序列：价格、实现价格、200周均线、Delta Cap 等。
     """
-    meta = db.get_indicator_meta(indicator_id)
+    a = _resolve_asset(asset)
+    db_path = db.db_path_for(a)
+    meta = db.get_indicator_meta(indicator_id, db_path)
     if not meta:
         raise HTTPException(status_code=404, detail=f"指标不存在: {indicator_id}")
 
-    # 可叠加的候选（默认与价格同量纲）
-    candidates = ["price_usd", "realised_price", "ma_200w", "delta_cap", "power_law_support"]
+    # 可叠加的候选（默认与价格同量纲）。幂律回归仅 BTC 有。
+    candidates = ["price_usd", "realised_price", "ma_200w", "delta_cap"]
+    if a == "btc":
+        candidates.append("power_law_support")
     series: dict[str, Any] = {}
 
     # 价格来自 raw_metrics
@@ -295,22 +364,24 @@ def get_overlays(indicator_id: str,
         sql += " AND date <= ?"
         params.append(end_date)
     sql += " ORDER BY date"
-    with db.get_conn() as conn:
+    with db.get_conn(db_path) as conn:
         rows = conn.execute(sql, params).fetchall()
     series["price_usd"] = [{"date": r["date"], "value": _clean(r["value"])} for r in rows]
 
     for cid in candidates[1:]:
         if cid == indicator_id:
             continue
-        data = db.get_indicator_series(cid, start_date, end_date)
+        data = db.get_indicator_series(cid, start_date, end_date, db_path)
         if data:
             series[cid] = [{"date": d["date"], "value": _clean(d["value"])} for d in data]
 
-    labels = {"price_usd": "BTC 价格", "realised_price": "实现价格",
+    sym = ASSETS[a]["symbol"]
+    labels = {"price_usd": f"{sym} 价格", "realised_price": "实现价格",
               "ma_200w": "200周均线", "delta_cap": "Delta Cap",
               "power_law_support": "幂律回归中轨"}
 
     return {
+        "asset": a,
         "indicator_id": indicator_id,
         "available": [{"id": k, "label": labels.get(k, k)} for k in series],
         "series": series,
@@ -318,9 +389,11 @@ def get_overlays(indicator_id: str,
 
 
 @app.get("/api/etl-runs")
-def get_etl_runs(limit: int = Query(14, ge=1, le=90)) -> dict:
+def get_etl_runs(limit: int = Query(14, ge=1, le=90),
+                 asset: str | None = Query(None, description="btc | eth，缺省 btc")) -> dict:
     """§9 监控：ETL 运行日志。"""
-    return {"runs": db.get_recent_runs(limit)}
+    a = _resolve_asset(asset)
+    return {"asset": a, "runs": db.get_recent_runs(limit, db.db_path_for(a))}
 
 
 # --------------------------------------------------------------------------
@@ -357,6 +430,8 @@ else:
 if __name__ == "__main__":
     import uvicorn
 
-    db.init_db()
+    # 初始化所有已配置资产的表结构（幂等）
+    for aid in ASSETS:
+        db.init_db(db.db_path_for(aid))
     port = int(os.environ.get("PORT", 8000))
     uvicorn.run("main:app", host="0.0.0.0", port=port, reload=False)

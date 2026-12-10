@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { api } from './api'
+import { api, getAsset, setAsset } from './api'
 import { t } from './i18n'
 import { formatValue } from './format'
 import Navbar from './components/Navbar'
@@ -28,9 +28,31 @@ export default function App() {
   const [selectedId, setSelectedId] = useState(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
 
+  // 资产列表与当前资产
+  const [assets, setAssets] = useState([])
+  const [asset, setAssetState] = useState(getAsset())
+
   // 移动端默认折叠侧栏
   useEffect(() => {
     if (window.innerWidth < 900) setSidebarCollapsed(true)
+  }, [])
+
+  // 载入可用资产（决定是否显示切换器）
+  useEffect(() => {
+    api
+      .getAssets()
+      .then((res) => setAssets(res.assets || []))
+      .catch(() => setAssets([]))
+  }, [])
+
+  // 支持 ?asset=eth 直达，便于分享特定资产的页面
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search)
+    const a = (p.get('asset') || '').toLowerCase()
+    if (a) {
+      setAsset(a)
+      setAssetState(a)
+    }
   }, [])
 
   const loadSummary = async () => {
@@ -48,7 +70,7 @@ export default function App() {
 
   useEffect(() => {
     loadSummary()
-  }, [])
+  }, [asset])
 
   // 支持 URL hash 直达某个指标，便于分享与刷新保持状态
   useEffect(() => {
@@ -69,6 +91,21 @@ export default function App() {
   const clearSelection = () => {
     setSelectedId(null)
     window.location.hash = ''
+  }
+
+  // 切换资产：清空选中项与筛选（两个资产的指标集不同，保留会指向不存在的指标）
+  const handleAssetChange = (next) => {
+    if (next === asset) return
+    setAsset(next)
+    setAssetState(next)
+    setSelectedId(null)
+    setLayer('')
+    setSearch('')
+    window.location.hash = ''
+    // 同步 URL，便于直接分享该资产的页面
+    const url = new URL(window.location.href)
+    url.searchParams.set('asset', next)
+    window.history.replaceState({}, '', url.toString())
   }
 
   const allIndicators = summary?.indicators || []
@@ -101,6 +138,10 @@ export default function App() {
         onLayerChange={setLayer}
         onLogoClick={clearSelection}
         totalCount={allIndicators.length}
+        assets={assets}
+        asset={asset}
+        onAssetChange={handleAssetChange}
+        layers={summary?.layers}
       />
 
       {loading && <div className="page-loading">{t('loading')}</div>}
@@ -117,7 +158,9 @@ export default function App() {
           {/* 顶部状态条 */}
           <section className="hero">
             <div className="hero-stat">
-              <span className="hero-label">{t('price')}</span>
+              <span className="hero-label">
+                {summary.asset_info?.symbol || 'BTC'} {t('price')}
+              </span>
               <strong className="hero-price">
                 ${summary.price_usd ? formatValue(summary.price_usd, 'USD') : '—'}
               </strong>
@@ -176,6 +219,7 @@ export default function App() {
                   indicators={filtered}
                   onSelect={selectIndicator}
                   disclaimer={summary.disclaimer_card}
+                  layers={summary.layers}
                 />
               )}
             </>

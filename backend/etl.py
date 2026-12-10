@@ -33,10 +33,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import database as db                      # noqa: E402
 from indicators_calc import (              # noqa: E402
-    CALCULATORS,
     build_signal_context,
+    calculators_for,
     compute_all,
     judge_signal,
+    set_current_asset,
 )
 
 # --------------------------------------------------------------------------
@@ -74,8 +75,58 @@ RAW_METRICS: dict[str, str] = {
     "IssTotNtv": "2009-01-09",
 }
 
+# --------------------------------------------------------------------------
+# 多资产配置（BTC / ETH）
+# --------------------------------------------------------------------------
+# 每个资产：原子指标 -> 该资产在 Coin Metrics 上的最早可得日期。
+# 起始日期经实测确认（ETH 多数字段 2015-07-30 起，价格/MVRV/交易所流 2015-08-08 起）。
+# ETH 不拉 HashRate —— 2022-09-15 合并转 PoS 后已无算力概念，社区版该字段为空。
+
+ASSET_CONFIG: dict[str, dict] = {
+    "btc": {
+        "asset": "btc",
+        "label": "比特币",
+        "raw_metrics": RAW_METRICS,
+        "indicators_json": "indicators.json",
+    },
+    "eth": {
+        "asset": "eth",
+        "label": "以太坊",
+        "raw_metrics": {
+            "PriceUSD": "2015-08-08",
+            "CapMrktCurUSD": "2015-08-08",
+            "CapMVRVCur": "2015-08-08",
+            "IssTotUSD": "2015-08-08",
+            "SplyCur": "2015-07-30",
+            "SplyExNtv": "2015-08-08",
+            "FlowInExNtv": "2015-08-08",
+            "FlowOutExNtv": "2015-08-08",
+            "FlowInExUSD": "2015-08-08",
+            "FlowOutExUSD": "2015-08-08",
+            "AdrActCnt": "2015-07-30",
+            "AdrBalCnt": "2015-07-30",
+            "TxCnt": "2015-07-30",
+            "TxTfrCnt": "2015-07-30",
+            "volume_reported_spot_usd_1d": "2015-08-08",
+            "FeeTotNtv": "2015-07-30",
+            "IssTotNtv": "2015-07-30",
+            # ETH 专属：每日区块数（用于区块间隔、合并前后网络节律对比）
+            "BlkCnt": "2015-07-30",
+        },
+        "indicators_json": "indicators_eth.json",
+    },
+}
+
 HERE = Path(__file__).resolve().parent
 INDICATORS_JSON = HERE / "indicators.json"
+
+
+def get_asset_config(asset: str) -> dict:
+    """取资产配置；未知资产直接报错而不是静默回落到 BTC。"""
+    a = (asset or "btc").lower()
+    if a not in ASSET_CONFIG:
+        raise SystemExit(f"不支持的资产: {asset!r}（可选: {', '.join(ASSET_CONFIG)}）")
+    return ASSET_CONFIG[a]
 
 
 # --------------------------------------------------------------------------
@@ -85,7 +136,8 @@ INDICATORS_JSON = HERE / "indicators.json"
 class Fetcher:
     """带限速与重试的 API 客户端。"""
 
-    def __init__(self) -> None:
+    def __init__(self, asset: str = "btc") -> None:
+        self.asset = asset
         self.session = requests.Session()
         self.session.headers.update({"Accept": "application/json"})
         self._last_req = 0.0
@@ -126,7 +178,7 @@ class Fetcher:
         """
         rows: list[tuple[str, str, float | None]] = []
         params = {
-            "assets": ASSET,
+            "assets": self.asset,
             "metrics": metric,
             "frequency": FREQUENCY,
             "start_time": start_time,
@@ -163,18 +215,21 @@ def yesterday_iso() -> str:
     return (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
 
 
-def load_meta() -> list[dict]:
-    meta = json.loads(INDICATORS_JSON.read_text(encoding="utf-8"))
-    db.sync_indicators_meta(meta)
-    print(f"[meta] 已同步 {len(meta)} 个指标元数据")
+def load_meta(cfg: dict, db_path: Path) -> list[dict]:
+    """按资产载入对应的指标元数据文件并同步进该资产的库。"""
+    path = HERE / cfg["indicators_json"]
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    db.sync_indicators_meta(meta, db_path)
+    print(f"[meta] 已同步 {len(meta)} 个指标元数据（{cfg['label']}，{path.name}）")
     return meta
 
 
-def fetch_raw(fetcher: Fetcher, mode: str, max_date: str | None) -> int:
+def fetch_raw(fetcher: Fetcher, cfg: dict, mode: str, max_date: str | None,
+              db_path: Path) -> int:
     """拉取原子指标并写入 raw_metrics，返回写入行数。"""
     end_time = yesterday_iso()
     written = 0
-    for metric, earliest in RAW_METRICS.items():
+    for metric, earliest in cfg["raw_metrics"].items():
         if mode == "full" or not max_date:
             start_time = earliest
             tag = "全量"
@@ -193,16 +248,16 @@ def fetch_raw(fetcher: Fetcher, mode: str, max_date: str | None) -> int:
         except RuntimeError as exc:
             print(f"[fetch] {metric:32s} 失败：{exc}")
             continue
-        n = db.upsert_raw_metrics(rows)
+        n = db.upsert_raw_metrics(rows, db_path)
         written += n
         print(f"[fetch] {metric:32s} {tag:32s} {n:>6,} 行  ({time.time()-t0:.1f}s)")
     return written
 
 
-def recalc_derived() -> int:
+def recalc_derived(asset: str, db_path: Path) -> int:
     """§5.1-3：计算全部派生指标并写入 derived_indicators。"""
     print("\n[calc] 载入原子指标宽表 ...")
-    wide = db.load_raw_dataframe()
+    wide = db.load_raw_dataframe(db_path)
     if wide.empty:
         print("[calc] 无原子数据，跳过")
         return 0
@@ -210,14 +265,17 @@ def recalc_derived() -> int:
     print(f"[calc] 宽表 {len(wide):,} 行 × {wide.shape[1]} 列 "
           f"({wide.index.min().date()} ~ {wide.index.max().date()})")
 
-    series_map = compute_all(wide)
-    ctx = build_signal_context(wide)
+    calculators = calculators_for(asset)
+    # 平均市值/幂律回归的起点依赖资产，必须在计算前切换
+    set_current_asset(asset)
+    series_map = compute_all(wide, calculators, asset)
+    ctx = build_signal_context(wide, asset)
 
     # 上下文按日期取标量，供 judge_signal 使用
     ctx_records = ctx.to_dict("index")
 
     total = 0
-    for iid in CALCULATORS:
+    for iid in calculators:
         s = series_map.get(iid)
         if s is None:
             continue
@@ -227,26 +285,26 @@ def recalc_derived() -> int:
                 v = None
             else:
                 v = float(val)
-            sig = judge_signal(iid, v, ctx_records.get(ts, {}))
+            sig = judge_signal(iid, v, ctx_records.get(ts, {}), asset)
             records.append((ts.strftime("%Y-%m-%d"), v, sig))
         # 仅保留有值的日期，减少存储（缺失即 NULL，可按需补）
         records = [r for r in records if r[1] is not None or r[2] is not None]
-        n = db.replace_derived(iid, records)
+        n = db.replace_derived(iid, records, db_path)
         total += n
         non_null = sum(1 for r in records if r[1] is not None)
         print(f"[calc] {iid:28s} {non_null:>6,} 个有效点")
     return total
 
 
-def run_check() -> None:
+def run_check(asset: str, cfg: dict, db_path: Path) -> None:
     """数据完整性检查（§9 监控 / §11.4 数据校验）。"""
-    print("\n=== 数据完整性检查 ===")
-    wide = db.load_raw_dataframe()
+    print(f"\n=== 数据完整性检查（{cfg['label']} / {asset}）===")
+    wide = db.load_raw_dataframe(db_path)
     if wide.empty:
         print("raw_metrics 为空")
         return
     print(f"原子指标日期范围: {wide.index.min().date()} ~ {wide.index.max().date()}")
-    for m in RAW_METRICS:
+    for m in cfg["raw_metrics"]:
         if m not in wide.columns:
             print(f"  {m:32s} 缺失列")
             continue
@@ -254,9 +312,9 @@ def run_check() -> None:
         last_valid = col.last_valid_index()
         print(f"  {m:32s} 有效 {col.notna().sum():>6,} 天  最后有效 {(last_valid.date() if last_valid is not None else '—')}")
 
-    latest = db.get_latest_date()
+    latest = db.get_latest_date(db_path)
     print(f"\n派生指标最新日期: {latest}")
-    snap = db.get_latest_snapshot()
+    snap = db.get_latest_snapshot(db_path)
     key = {"realised_price", "mvrv", "mvrv_zscore", "nupl", "puell_multiple", "nvt_signal"}
     print("\n核心指标最新值（§11.4 与公开数据对照）：")
     for row in snap:
@@ -271,26 +329,33 @@ def run_check() -> None:
 # --------------------------------------------------------------------------
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="BTC 链上指标 ETL")
+    parser = argparse.ArgumentParser(description="链上指标 ETL（BTC / ETH）")
+    parser.add_argument("--asset", choices=sorted(ASSET_CONFIG), default="btc",
+                        help="资产：btc（默认）或 eth")
     parser.add_argument("--mode", choices=["auto", "full", "incr"], default="auto")
     parser.add_argument("--recalc-only", action="store_true", help="不拉数据，仅重算派生指标")
     parser.add_argument("--check", action="store_true", help="仅做数据完整性检查")
     args = parser.parse_args()
 
-    db.init_db()
-    meta = load_meta()
+    asset = args.asset
+    cfg = get_asset_config(asset)
+    db_path = db.db_path_for(asset)
+
+    print(f"[etl] 资产={asset}（{cfg['label']}）  数据库={db_path}")
+    db.init_db(db_path)
+    meta = load_meta(cfg, db_path)
 
     if args.check:
-        run_check()
+        run_check(asset, cfg, db_path)
         return 0
 
-    max_date = db.get_max_raw_date()
+    max_date = db.get_max_raw_date(db_path)
     mode = args.mode
     if mode == "auto":
         mode = "full" if not max_date else "incr"
     print(f"[etl] 模式={mode}  当前最新原子日期={max_date}  目标={yesterday_iso()}")
 
-    run_id = db.log_etl_start(mode)
+    run_id = db.log_etl_start(mode, db_path)
     t0 = time.time()
     fetched = 0
     written = 0
@@ -298,10 +363,10 @@ def main() -> int:
     message = None
     try:
         if not args.recalc_only:
-            fetcher = Fetcher()
-            written = fetch_raw(fetcher, mode, max_date)
+            fetcher = Fetcher(asset)
+            written = fetch_raw(fetcher, cfg, mode, max_date, db_path)
             fetched = fetcher.rows_fetched
-        derived_rows = recalc_derived()
+        derived_rows = recalc_derived(asset, db_path)
         print(f"\n[etl] 派生指标写入 {derived_rows:,} 行")
     except Exception as exc:  # noqa: BLE001
         status = "failed"
@@ -311,7 +376,7 @@ def main() -> int:
     finally:
         db.log_etl_finish(run_id, status=status, rows_fetched=fetched,
                           rows_written=written, duration_sec=time.time() - t0,
-                          message=message)
+                          message=message, db_path=db_path)
         print(f"[etl] 完成，用时 {time.time()-t0:.1f}s，"
               f"拉取 {fetched:,} 行，写入原子 {written:,} 行")
     return 0

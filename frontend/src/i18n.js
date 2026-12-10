@@ -7,14 +7,14 @@
 
 const MESSAGES = {
   'zh-CN': {
-    siteTitle: '比特币链上指标看板',
-    siteSubtitle: '42 个链上指标 · 数据每日更新',
+    siteTitle: '链上指标看板',
+    siteSubtitle: 'BTC / ETH · 42 个链上指标 · 数据每日更新',
     searchPlaceholder: '搜索指标名称 / 英文名 / 公式…',
     allLayers: '全部分类',
     latestData: '最新数据',
     bottomScore: '抄底得分',
     topScore: '逃顶得分',
-    price: 'BTC 价格',
+    price: '价格',
     indicatorList: '指标列表',
     loading: '加载中…',
     loadFailed: '加载失败',

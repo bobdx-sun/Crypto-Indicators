@@ -1,0 +1,826 @@
+[
+  {
+    "indicator_id": "ma_200w",
+    "name_cn": "200周均线",
+    "name_en": "200-Week Moving Average",
+    "formula": "SMA(PriceUSD, 1400)",
+    "deps": [
+      "PriceUSD"
+    ],
+    "layer": "L1",
+    "signal_buy": "价格贴近或跌破该线，历史上为深熊底部参考区",
+    "signal_sell": null,
+    "caveat": "ETH 历史仅约 10 年（2015-08 起），样本远少于 BTC 的 15 年；需 1400 天（约 3.8 年）才有首值，早期数据不足时为空",
+    "history_note": "2018-12 与 2022-11 两次熊市底部价格均在该线附近获得支撑",
+    "chart_type": "line",
+    "y_axis_label": "USD",
+    "unit": "USD",
+    "display_order": 1100,
+    "is_active": true
+  },
+  {
+    "indicator_id": "mayer_multiple",
+    "name_cn": "Mayer Multiple（梅耶倍数）",
+    "name_en": "Mayer Multiple",
+    "formula": "PriceUSD / SMA(PriceUSD, 200)",
+    "deps": [
+      "PriceUSD"
+    ],
+    "layer": "L1",
+    "signal_buy": "Mayer < 0.75（ETH 自身历史底部区）",
+    "signal_sell": "Mayer > 3.0（ETH 自身历史顶部区）",
+    "caveat": "BTC 阈值（<0.8 买 / >2.4 卖）不适用于 ETH —— ETH 波动更大，历史 Mayer 最高曾达 7.3；本表按 ETH 自身分布标定为 <0.75 / >3.0。注意：2021-11 顶部 Mayer 仅 1.56，该指标未能捕获",
+    "history_note": "2017-06 与 2018-01 顶部 Mayer 分别为 7.31 / 3.37，均超过 3.0；2018-12、2020-03、2022-11 底部分别为 0.27 / 0.62 / 0.73，均低于 0.75。2021-11 顶部仅 1.56，未被捕获",
+    "chart_type": "line",
+    "y_axis_label": "倍数",
+    "unit": "x",
+    "display_order": 1200,
+    "is_active": true
+  },
+  {
+    "indicator_id": "pi_cycle_top",
+    "name_cn": "Pi Cycle Top（π 周期顶）",
+    "name_en": "Pi Cycle Top",
+    "formula": "111日均线 与 350日均线×2",
+    "deps": [
+      "PriceUSD"
+    ],
+    "layer": "L1",
+    "signal_buy": null,
+    "signal_sell": "111日均线上穿 350日均线×2 = 周期顶部信号",
+    "caveat": "111D/350D×2 的交叉参数为 BTC 标定，ETH 上仅捕获过 2 次顶部；已存比值，>1 表示 111D 上穿 350D×2",
+    "history_note": "2017-06 与 2021-05 顶部比值分别为 1.24 / 1.06，成功捕获；2018-01 与 2021-11 顶部仅 0.93 / 0.73，未能捕获",
+    "chart_type": "line",
+    "y_axis_label": "111D / (350D×2)",
+    "unit": "x",
+    "display_order": 1300,
+    "is_active": true,
+    "extra_warn": "该指标在 ETH 上仅捕获 2/4 次周期顶部（2018-01 与 2021-11 漏报），可靠性低于 BTC"
+  },
+  {
+    "indicator_id": "volatility_30d",
+    "name_cn": "30日年化波动率",
+    "name_en": "30-Day Annualized Volatility",
+    "formula": "std(log_return, 30) * sqrt(365)",
+    "deps": [
+      "PriceUSD"
+    ],
+    "layer": "L1",
+    "signal_buy": "≥ 110%（ETH 极端高波动，历史底部特征）",
+    "signal_sell": "波动率长期处于极低位后突然抬升，提示变盘",
+    "caveat": "ETH 波动率显著高于 BTC，BTC 阈值（≥80%）在 ETH 上会长期误报",
+    "history_note": "熊市底部通常伴随 80%+ 的年化波动率，牛市中段回落至 40% 以下",
+    "chart_type": "area",
+    "y_axis_label": "年化波动率",
+    "unit": "%",
+    "display_order": 1600,
+    "is_active": true
+  },
+  {
+    "indicator_id": "max_drawdown",
+    "name_cn": "历史最大回撤",
+    "name_en": "Drawdown from All-Time High",
+    "formula": "Price / cummax(Price) - 1",
+    "deps": [
+      "PriceUSD"
+    ],
+    "layer": "L1",
+    "signal_buy": "≤ -88%（ETH 历史最大回撤超过 BTC）",
+    "signal_sell": "回撤接近 0（创新高）为顶部特征",
+    "caveat": "ETH 从 2018-01 高点回撤曾超 90%，深于 BTC 的 -80%",
+    "history_note": "2011 约 -93%、2015 约 -85%、2018 约 -84%、2022 约 -77%",
+    "chart_type": "area",
+    "y_axis_label": "回撤",
+    "unit": "%",
+    "display_order": 1700,
+    "is_active": true
+  },
+  {
+    "indicator_id": "weekly_rsi",
+    "name_cn": "周线 RSI(14)",
+    "name_en": "Weekly RSI(14)",
+    "formula": "标准 RSI(14)，使用周线收盘价（Wilder 平滑）",
+    "deps": [
+      "PriceUSD"
+    ],
+    "layer": "L1",
+    "signal_buy": "< 30 超卖",
+    "signal_sell": "> 85 过热",
+    "caveat": "强趋势下 RSI 可长时间钝化，单一指标不宜独立决策",
+    "history_note": "周线 RSI 低于 30 的次数极少，每次均处于熊市末段",
+    "chart_type": "line",
+    "y_axis_label": "RSI",
+    "unit": "",
+    "display_order": 1800,
+    "is_active": true
+  },
+  {
+    "indicator_id": "sharpe_ratio_1y",
+    "name_cn": "一年夏普比率",
+    "name_en": "1-Year Sharpe Ratio",
+    "formula": "mean(daily_return)*365 / (std(daily_return)*sqrt(365))",
+    "deps": [
+      "PriceUSD"
+    ],
+    "layer": "L1",
+    "signal_buy": "夏普转负且深跌，风险调整收益极差",
+    "signal_sell": "夏普 > 2 属历史高位区间",
+    "caveat": "假设正态分布，实际收益有厚尾；无风险利率按 0 处理",
+    "history_note": "滚动一年夏普 > 2 出现于 2013、2017、2021 顶部区域",
+    "chart_type": "line",
+    "y_axis_label": "夏普比率",
+    "unit": "",
+    "display_order": 1900,
+    "is_active": true
+  },
+  {
+    "indicator_id": "price_momentum_30d",
+    "name_cn": "30日价格动量",
+    "name_en": "30-Day Price Momentum",
+    "formula": "Price / Price.shift(30) - 1",
+    "deps": [
+      "PriceUSD"
+    ],
+    "layer": "L1",
+    "signal_buy": "≤ -45%",
+    "signal_sell": "≥ 80%",
+    "caveat": "ETH 30 日涨跌幅幅度大于 BTC，阈值按 ETH 分布放宽",
+    "history_note": "30日动量超过 +50% 通常出现在周期顶部前 1-3 个月",
+    "chart_type": "area",
+    "y_axis_label": "30日收益率",
+    "unit": "%",
+    "display_order": 2000,
+    "is_active": true
+  },
+  {
+    "indicator_id": "market_cap",
+    "name_cn": "流通市值",
+    "name_en": "Market Cap",
+    "formula": "CapMrktCurUSD",
+    "deps": [
+      "CapMrktCurUSD"
+    ],
+    "layer": "L2",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "基础指标，无直接阈值；仅作其他指标的分母与对照",
+    "history_note": "用于计算 Delta Cap 平均市值与 MVRV Z-Score",
+    "chart_type": "area",
+    "y_axis_label": "USD",
+    "unit": "USD",
+    "display_order": 2100,
+    "is_active": true
+  },
+  {
+    "indicator_id": "circulating_supply",
+    "name_cn": "流通供应量",
+    "name_en": "Circulating Supply",
+    "formula": "SplyCur",
+    "deps": [
+      "SplyCur"
+    ],
+    "layer": "L2",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "ETH 无硬顶供应上限，与 BTC 2100 万枚的固定上限不同；合并后供应可能因销毁而通缩",
+    "history_note": "按 2100 万上限逐年减速增发，约 2140 年挖完",
+    "chart_type": "line",
+    "y_axis_label": "ETH",
+    "unit": "ETH",
+    "display_order": 2200,
+    "is_active": true
+  },
+  {
+    "indicator_id": "inflation_rate",
+    "name_cn": "供应通胀率",
+    "name_en": "Supply Inflation Rate",
+    "formula": "(IssTotNtv * 365) / SplyCur",
+    "deps": [
+      "IssTotNtv",
+      "SplyCur"
+    ],
+    "layer": "L2",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "合并（2022-09-15）前为 PoW 挖矿发行，合并后为质押奖励，两者口径不同、不可直接比较；合并后该值大幅下降",
+    "history_note": "合并前长期在 4%~8% 区间；合并后降至 1% 以下，并因 EIP-1559 销毁偶尔转负",
+    "chart_type": "line",
+    "y_axis_label": "年化通胀率",
+    "unit": "%",
+    "display_order": 2300,
+    "is_active": true
+  },
+  {
+    "indicator_id": "avg_market_cap",
+    "name_cn": "平均市值（Delta Cap 分母）",
+    "name_en": "Average Market Cap",
+    "formula": "cumsum(CapMrktCurUSD) / days_from_start（起点 2010-07-18）",
+    "deps": [
+      "CapMrktCurUSD"
+    ],
+    "layer": "L2",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "起点取 ETH 首个有市值数据的 2015-08-08（BTC 为 2010-07-18），因此与 BTC 的绝对值不可直接比较",
+    "history_note": "作为 Delta Cap 的减数，衡量「平均持仓成本」",
+    "chart_type": "line",
+    "y_axis_label": "USD",
+    "unit": "USD",
+    "display_order": 2600,
+    "is_active": true
+  },
+  {
+    "indicator_id": "net_issuance",
+    "name_cn": "近似净发行量",
+    "name_en": "Approximate Net Issuance",
+    "formula": "IssTotNtv - FeeTotNtv",
+    "deps": [
+      "IssTotNtv",
+      "FeeTotNtv"
+    ],
+    "layer": "L2",
+    "signal_buy": "净发行 < 0（销毁大于发行 = 通缩）",
+    "signal_sell": null,
+    "caveat": "重要：社区版无 SplyBurntNtv（精确销毁量）字段，这里用「发行 - 全部手续费」近似。实际只有 EIP-1559 的基础费被销毁，优先费归验证者，因此真实净发行量高于本近似值（通缩程度被高估）",
+    "history_note": "合并后发行量骤降，网络活跃时该值常为负（通缩）",
+    "chart_type": "line",
+    "y_axis_label": "ETH",
+    "unit": "ETH",
+    "display_order": 2700,
+    "is_active": true
+  },
+  {
+    "indicator_id": "supply_growth_1y",
+    "name_cn": "年度供应增长率",
+    "name_en": "1-Year Supply Growth",
+    "formula": "SplyCur / SplyCur.shift(365) - 1",
+    "deps": [
+      "SplyCur"
+    ],
+    "layer": "L2",
+    "signal_buy": "< 0（供应收缩，通缩）",
+    "signal_sell": "> 3%（高通胀）",
+    "caveat": "ETH 供应无硬顶，与 BTC 的固定 2100 万上限完全不同；合并后该值大幅下降并在活跃期转负",
+    "history_note": "合并前长期为正（通胀）；合并后降至 1% 以下并多次转负",
+    "chart_type": "line",
+    "y_axis_label": "%",
+    "unit": "%",
+    "display_order": 2800,
+    "is_active": true
+  },
+  {
+    "indicator_id": "realised_cap",
+    "name_cn": "实现市值",
+    "name_en": "Realised Cap",
+    "formula": "CapMrktCurUSD / CapMVRVCur",
+    "deps": [
+      "CapMrktCurUSD",
+      "CapMVRVCur"
+    ],
+    "layer": "L3",
+    "signal_buy": "流通市值跌破实现市值 = 全网平均处于亏损状态",
+    "signal_sell": null,
+    "caveat": "Coin Metrics 对 ETH 的实现市值口径基于其地址标签，与 Glassnode 的实体调整口径存在差异",
+    "history_note": "每次熊市底部流通市值都会短暂跌破实现市值",
+    "chart_type": "line",
+    "y_axis_label": "USD",
+    "unit": "USD",
+    "display_order": 3100,
+    "is_active": true
+  },
+  {
+    "indicator_id": "realised_price",
+    "name_cn": "实现价格",
+    "name_en": "Realised Price",
+    "formula": "PriceUSD / CapMVRVCur",
+    "deps": [
+      "PriceUSD",
+      "CapMVRVCur"
+    ],
+    "layer": "L3",
+    "signal_buy": "价格跌破实现价格 = 历史大底区",
+    "signal_sell": null,
+    "caveat": "MVRV 数据始于 2010-07-18，此前日期为空",
+    "history_note": "2011、2015、2018、2022 四次熊市底部均精确触碰",
+    "chart_type": "line",
+    "y_axis_label": "USD",
+    "unit": "USD",
+    "display_order": 3200,
+    "is_active": true
+  },
+  {
+    "indicator_id": "mvrv",
+    "name_cn": "MVRV",
+    "name_en": "MVRV Ratio",
+    "formula": "CapMVRVCur",
+    "deps": [
+      "CapMVRVCur"
+    ],
+    "layer": "L3",
+    "signal_buy": "MVRV < 1.0（价格跌破实现价格，历史底部）",
+    "signal_sell": "MVRV > 3.5",
+    "caveat": "阈值沿用 BTC；ETH 上 MVRV 历史上曾达到更高水平，顶部信号可能偏早",
+    "history_note": "历史顶部 MVRV 峰值逐轮下降：约 5.8（2011）→ 4.7（2017）→ 3.9（2021）",
+    "chart_type": "line",
+    "y_axis_label": "MVRV",
+    "unit": "x",
+    "display_order": 3300,
+    "is_active": true
+  },
+  {
+    "indicator_id": "mvrv_zscore",
+    "name_cn": "MVRV Z-Score",
+    "name_en": "MVRV Z-Score",
+    "formula": "(CapMrktCurUSD - realised_cap) / std(CapMrktCurUSD, 全历史)",
+    "deps": [
+      "CapMrktCurUSD",
+      "CapMVRVCur"
+    ],
+    "layer": "L3",
+    "signal_buy": "≤ 0（市场处于实现市值下方，历史底部）",
+    "signal_sell": "> 4.0（ETH 自身历史顶部区）",
+    "caveat": "标准差用扩展窗口（从起点到当日），ETH 样本自 2015-08 起，比 BTC 短；随样本延长，历史极值会变化。BTC 的逃顶阈值 7 在 ETH 上永不触发（ETH 历史最高仅 5.8），故按 ETH 分布标定为 4.0",
+    "history_note": "2017-06、2018-01、2021-05 顶部分别为 5.68 / 4.08 / 4.43，均超过 4.0；2018-12、2020-03、2022-11 底部分别为 -0.76 / -0.49 / -0.38，均 ≤ 0。2021-11 顶部仅 2.66，未被捕获",
+    "chart_type": "line",
+    "y_axis_label": "Z-Score",
+    "unit": "σ",
+    "display_order": 3400,
+    "is_active": true
+  },
+  {
+    "indicator_id": "nupl",
+    "name_cn": "NUPL 未实现净利润",
+    "name_en": "Net Unrealised Profit/Loss",
+    "formula": "1 - 1/CapMVRVCur",
+    "deps": [
+      "CapMVRVCur"
+    ],
+    "layer": "L3",
+    "signal_buy": "< 0 投降区（整体浮亏）",
+    "signal_sell": "> 0.75 狂热区",
+    "caveat": "负值表示全网整体亏损；MVRV 数据始于 2010-07-18",
+    "history_note": "2018-12、2022-11 底部 NUPL 均跌破 0（投降区）；2018-01、2021-11 顶部均高于 0.75（ euphoria 区）",
+    "chart_type": "line",
+    "y_axis_label": "NUPL",
+    "unit": "",
+    "display_order": 3500,
+    "is_active": true
+  },
+  {
+    "indicator_id": "delta_cap",
+    "name_cn": "Delta Cap",
+    "name_en": "Delta Cap",
+    "formula": "realised_cap - avg_market_cap",
+    "deps": [
+      "CapMrktCurUSD",
+      "CapMVRVCur"
+    ],
+    "layer": "L3",
+    "signal_buy": "Delta Cap 转为正值附近，价格触及该线 = 周期底部",
+    "signal_sell": null,
+    "caveat": "平均市值计算需统一起点（从 2010-07-18 起）",
+    "history_note": "2011、2015、2018、2022 底部价格均贴近 Delta Cap",
+    "chart_type": "line",
+    "y_axis_label": "USD",
+    "unit": "USD",
+    "display_order": 3600,
+    "is_active": true
+  },
+  {
+    "indicator_id": "miner_revenue_usd",
+    "name_cn": "验证者收入（USD）",
+    "name_en": "Validator Revenue (USD)",
+    "formula": "IssTotUSD + FeeTotNtv * PriceUSD",
+    "deps": [
+      "IssTotUSD",
+      "FeeTotNtv",
+      "PriceUSD"
+    ],
+    "layer": "L4",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "ETH 已无「矿工」：合并前为 PoW 矿工收入，合并后为质押验证者收入（区块奖励 + 优先费）。EIP-1559 的基础费被销毁，不计入验证者收入。合并前后口径不同，不可直接比较",
+    "history_note": "合并后收入结构从「区块奖励为主」转为「奖励 + 优先费」，并随网络活动度波动加大",
+    "chart_type": "area",
+    "y_axis_label": "USD",
+    "unit": "USD",
+    "display_order": 4100,
+    "is_active": true
+  },
+  {
+    "indicator_id": "puell_multiple",
+    "name_cn": "Puell Multiple（发行收入倍数）",
+    "name_en": "Puell Multiple",
+    "formula": "miner_revenue_usd / SMA(miner_revenue_usd, 365)",
+    "deps": [
+      "IssTotUSD",
+      "FeeTotNtv",
+      "PriceUSD"
+    ],
+    "layer": "L4",
+    "signal_buy": "< 0.4（发行收入远低于年均，熊市底部）",
+    "signal_sell": "> 5.0（发行收入远超年均，周期顶部）",
+    "caveat": "该指标原为 BTC 矿工抛压设计。ETH 上 IssTotUSD 在合并后是质押奖励，语义已变；且 ETH 波动更大，故阈值按 ETH 分布放宽为 0.4 / 5.0。合并前后口径不同",
+    "history_note": "2018-12 与 2022-11 底部分别为 0.15 / 0.08，均低于 0.4；2017-06、2018-01、2021-05 顶部分别为 10.78 / 5.30 / 7.19，均高于 5.0。2021-11 顶部仅 2.82，未被捕获",
+    "chart_type": "line",
+    "y_axis_label": "倍数",
+    "unit": "x",
+    "display_order": 4200,
+    "is_active": true
+  },
+  {
+    "indicator_id": "fee_ratio",
+    "name_cn": "手续费占比",
+    "name_en": "Fee Ratio",
+    "formula": "(FeeTotNtv * PriceUSD) / miner_revenue_usd",
+    "deps": [
+      "IssTotUSD",
+      "FeeTotNtv",
+      "PriceUSD"
+    ],
+    "layer": "L4",
+    "signal_buy": null,
+    "signal_sell": "≥ 30%（手续费占比过高 = 网络拥堵/投机过热）",
+    "caveat": "ETH 上手续费占比长期高于 BTC —— EIP-1559 之后基础费被销毁，且合并后发行量下降，导致该比值结构性抬升；与 BTC 对比无意义",
+    "history_note": "2017 与 2021 牛市顶部附近手续费占比一度超过 30%",
+    "chart_type": "line",
+    "y_axis_label": "费用占比",
+    "unit": "%",
+    "display_order": 4300,
+    "is_active": true
+  },
+  {
+    "indicator_id": "block_count",
+    "name_cn": "每日出块数",
+    "name_en": "Daily Block Count",
+    "formula": "BlkCnt",
+    "deps": [
+      "BlkCnt"
+    ],
+    "layer": "L4",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "合并前出块数随算力波动（约 5,800-6,500 块/日），合并后固定为每天 7,200 块（12 秒一个 slot）。两者不可直接比较",
+    "history_note": "合并后出块数恒定，该指标在合并后已无信息量，仅用于回看历史",
+    "chart_type": "line",
+    "y_axis_label": "块",
+    "unit": "块",
+    "display_order": 4700,
+    "is_active": true
+  },
+  {
+    "indicator_id": "block_interval",
+    "name_cn": "平均出块间隔",
+    "name_en": "Average Block Interval",
+    "formula": "86400 / BlkCnt",
+    "deps": [
+      "BlkCnt"
+    ],
+    "layer": "L4",
+    "signal_buy": null,
+    "signal_sell": "> 20 秒（出块异常缓慢，网络不稳定）",
+    "caveat": "合并前约 13-14 秒且波动大；合并后稳定 12 秒。合并后该值基本恒定，信号意义有限，主要用于观察网络稳定性",
+    "history_note": "合并前常在 13-15 秒波动；合并后稳定在 12 秒附近",
+    "chart_type": "line",
+    "y_axis_label": "秒",
+    "unit": "秒",
+    "display_order": 4800,
+    "is_active": true
+  },
+  {
+    "indicator_id": "fee_per_tx_usd",
+    "name_cn": "单笔交易平均手续费",
+    "name_en": "Average Fee per Transaction (USD)",
+    "formula": "(FeeTotNtv * PriceUSD) / TxCnt",
+    "deps": [
+      "FeeTotNtv",
+      "PriceUSD",
+      "TxCnt"
+    ],
+    "layer": "L4",
+    "signal_buy": "< 0.5 USD（网络空闲）",
+    "signal_sell": "> 20 USD（网络拥堵，投机过热）",
+    "caveat": "Gas 价格飙升时该值会急涨，是网络拥堵的直接体现；但拥堵不等于顶部（牛市中期也常拥堵）",
+    "history_note": "2018-01、2021-05、2021-11 等投机高峰均出现明显尖峰",
+    "chart_type": "line",
+    "y_axis_label": "USD",
+    "unit": "USD",
+    "display_order": 4900,
+    "is_active": true
+  },
+  {
+    "indicator_id": "staking_like_ratio",
+    "name_cn": "年化发行率（质押收益率近似）",
+    "name_en": "Annualized Issuance Rate (Staking Yield Proxy)",
+    "formula": "(IssTotNtv * 365) / SplyCur",
+    "deps": [
+      "IssTotNtv",
+      "SplyCur"
+    ],
+    "layer": "L4",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "ETH 转 PoS 后 IssTotNtv 全部来自质押奖励，故该值近似等于质押年化收益率。合并前该值为 PoW 挖矿发行率，两者不可比较。社区版无质押量字段，无法计算真实质押率",
+    "history_note": "合并前约 4%-8%（挖矿发行）；合并后降至约 0.5%-1%（质押奖励）",
+    "chart_type": "line",
+    "y_axis_label": "%",
+    "unit": "%",
+    "display_order": 5000,
+    "is_active": true
+  },
+  {
+    "indicator_id": "exchange_netflow_btc",
+    "name_cn": "交易所净流入（ETH）",
+    "name_en": "Exchange Netflow (ETH)",
+    "formula": "FlowInExNtv - FlowOutExNtv",
+    "deps": [
+      "FlowInExNtv",
+      "FlowOutExNtv"
+    ],
+    "layer": "L5",
+    "signal_buy": "净流入 < 0（净流出，筹码离开交易所）",
+    "signal_sell": "净流入 > 0（筹码流入交易所，潜在抛压）",
+    "caveat": "单日尖峰多为交易所内部归集；数据始于 2011-04-24",
+    "history_note": "熊市底部常伴随连续数周的净流出",
+    "chart_type": "bar",
+    "y_axis_label": "ETH",
+    "unit": "ETH",
+    "display_order": 5100,
+    "is_active": true
+  },
+  {
+    "indicator_id": "exchange_netflow_usd",
+    "name_cn": "交易所净流入(USD)",
+    "name_en": "Exchange Netflow (USD)",
+    "formula": "FlowInExUSD - FlowOutExUSD",
+    "deps": [
+      "FlowInExUSD",
+      "FlowOutExUSD"
+    ],
+    "layer": "L5",
+    "signal_buy": "持续为负 = 资金离场观望后吸筹",
+    "signal_sell": "持续为正 = 抛压增加",
+    "caveat": "价格波动会导致 USD 口径剧烈变化，建议与 BTC 口径对照",
+    "history_note": "口径与 BTC 版一致，仅计价单位不同",
+    "chart_type": "bar",
+    "y_axis_label": "USD",
+    "unit": "USD",
+    "display_order": 5200,
+    "is_active": true
+  },
+  {
+    "indicator_id": "exchange_reserve",
+    "name_cn": "交易所储备（ETH）",
+    "name_en": "Exchange Reserve (ETH)",
+    "formula": "SplyExNtv",
+    "deps": [
+      "SplyExNtv"
+    ],
+    "layer": "L5",
+    "signal_buy": "储备持续下降 = 供给挤压，长期看涨",
+    "signal_sell": null,
+    "caveat": "不包括 DeFi 与场外托管；覆盖交易所集合由 Coin Metrics 定义",
+    "history_note": "2020 年后储备总体呈下降趋势",
+    "chart_type": "line",
+    "y_axis_label": "ETH",
+    "unit": "ETH",
+    "display_order": 5300,
+    "is_active": true
+  },
+  {
+    "indicator_id": "reserve_ratio",
+    "name_cn": "交易所储备占比",
+    "name_en": "Exchange Reserve Ratio",
+    "formula": "SplyExNtv / SplyCur",
+    "deps": [
+      "SplyExNtv",
+      "SplyCur"
+    ],
+    "layer": "L5",
+    "signal_buy": "占比处于历史低位 = 可抛售筹码减少",
+    "signal_sell": null,
+    "caveat": "总量增加时占比下降不一定代表抛压减少",
+    "history_note": "长期结构性下降，反映筹码向链上自托管迁移",
+    "chart_type": "line",
+    "y_axis_label": "占比",
+    "unit": "%",
+    "display_order": 5400,
+    "is_active": true
+  },
+  {
+    "indicator_id": "netflow_7d_ma",
+    "name_cn": "交易所 7 日净流入均值（ETH）",
+    "name_en": "Exchange Netflow 7D MA (ETH)",
+    "formula": "rolling_mean(netflow_btc, 7)",
+    "deps": [
+      "FlowInExNtv",
+      "FlowOutExNtv"
+    ],
+    "layer": "L5",
+    "signal_buy": "< 0 持续 = 提币吸筹",
+    "signal_sell": "> 0 持续 = 抛压累积",
+    "caveat": "看方向不看绝对值；用于平滑单日噪音",
+    "history_note": "抄底/逃顶得分组件之一",
+    "chart_type": "area",
+    "y_axis_label": "ETH",
+    "unit": "ETH",
+    "display_order": 5500,
+    "is_active": true
+  },
+  {
+    "indicator_id": "inflow_outflow_ratio",
+    "name_cn": "流入流出比",
+    "name_en": "Inflow/Outflow Ratio",
+    "formula": "FlowInExNtv / FlowOutExNtv",
+    "deps": [
+      "FlowInExNtv",
+      "FlowOutExNtv"
+    ],
+    "layer": "L5",
+    "signal_buy": "< 0.8 偏吸筹",
+    "signal_sell": "> 1.2 偏抛压",
+    "caveat": "接近 1 时无意义；分母为 0 时置空",
+    "history_note": "需结合 7 日均线判断，单日波动参考价值低",
+    "chart_type": "line",
+    "y_axis_label": "比值",
+    "unit": "x",
+    "display_order": 5600,
+    "is_active": true
+  },
+  {
+    "indicator_id": "active_addresses",
+    "name_cn": "活跃地址数",
+    "name_en": "Active Addresses",
+    "formula": "AdrActCnt",
+    "deps": [
+      "AdrActCnt"
+    ],
+    "layer": "L6",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "地址数 ≠ 用户数；一人多地址会高估活跃度",
+    "history_note": "牛市顶部通常伴随活跃地址数峰值",
+    "chart_type": "line",
+    "y_axis_label": "地址数",
+    "unit": "个",
+    "display_order": 6100,
+    "is_active": true
+  },
+  {
+    "indicator_id": "addresses_with_balance",
+    "name_cn": "有余额地址数",
+    "name_en": "Addresses with Balance",
+    "formula": "AdrBalCnt",
+    "deps": [
+      "AdrBalCnt"
+    ],
+    "layer": "L6",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "ETH 地址数约 2.1 亿，远多于 BTC，且包含大量智能合约地址，与 BTC 口径不可直接比较",
+    "history_note": "长期单调上升，反映采用度提升",
+    "chart_type": "line",
+    "y_axis_label": "地址数",
+    "unit": "个",
+    "display_order": 6200,
+    "is_active": true
+  },
+  {
+    "indicator_id": "transaction_count",
+    "name_cn": "交易数",
+    "name_en": "Transaction Count",
+    "formula": "TxCnt",
+    "deps": [
+      "TxCnt"
+    ],
+    "layer": "L6",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "ETH 交易包含大量合约调用与 L2 结算，与 BTC 的纯转账交易口径不同",
+    "history_note": "受 Ordinals/铭文等新用例影响，2023 年后结构发生变化",
+    "chart_type": "line",
+    "y_axis_label": "交易数",
+    "unit": "笔",
+    "display_order": 6300,
+    "is_active": true
+  },
+  {
+    "indicator_id": "transfer_count",
+    "name_cn": "转账交易数",
+    "name_en": "Transfer Count",
+    "formula": "TxTfrCnt",
+    "deps": [
+      "TxTfrCnt"
+    ],
+    "layer": "L6",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "排除 OP_RETURN 等非转账交易；与 TxCnt 差别很小",
+    "history_note": "用于计算每笔转账均值",
+    "chart_type": "line",
+    "y_axis_label": "转账数",
+    "unit": "笔",
+    "display_order": 6400,
+    "is_active": true
+  },
+  {
+    "indicator_id": "nvt",
+    "name_cn": "NVT",
+    "name_en": "Network Value to Transactions",
+    "formula": "CapMrktCurUSD / volume_reported_spot_usd_1d",
+    "deps": [
+      "CapMrktCurUSD",
+      "volume_reported_spot_usd_1d"
+    ],
+    "layer": "L6",
+    "signal_buy": null,
+    "signal_sell": null,
+    "caveat": "噪声大，需平滑后使用；交易量口径为报告现货交易量",
+    "history_note": "原始 NVT 波动剧烈，实务中优先参考 NVT Signal",
+    "chart_type": "line",
+    "y_axis_label": "NVT",
+    "unit": "x",
+    "display_order": 6500,
+    "is_active": true
+  },
+  {
+    "indicator_id": "nvt_signal",
+    "name_cn": "NVT Signal",
+    "name_en": "NVT Signal",
+    "formula": "CapMrktCurUSD / SMA(volume_reported_spot_usd_1d, 90)",
+    "deps": [
+      "CapMrktCurUSD",
+      "volume_reported_spot_usd_1d"
+    ],
+    "layer": "L6",
+    "signal_buy": "< 40（链上交易相对市值活跃，历史底部）",
+    "signal_sell": "> 90（链上交易相对市值冷清，历史顶部）",
+    "caveat": "ETH 交易量结构与 BTC 不同（大量为合约交互与 L2 结算），NVT 绝对值与 BTC 不可直接比较；BTC 阈值 160 在 ETH 上仅触发过 1 次，故按 ETH 分布标定为 40 / 90",
+    "history_note": "2018-12、2020-03、2022-11 底部分别为 25.7 / 11.8 / 21.2，均低于 40；2017-06 与 2018-01 顶部分别为 157 / 98，均高于 90。2021-11 顶部仅 63，未被捕获",
+    "chart_type": "line",
+    "y_axis_label": "NVT Signal",
+    "unit": "x",
+    "display_order": 6600,
+    "is_active": true
+  },
+  {
+    "indicator_id": "avg_transfer_value",
+    "name_cn": "每笔转账均值",
+    "name_en": "Average Transfer Value",
+    "formula": "volume_reported_spot_usd_1d / TxTfrCnt",
+    "deps": [
+      "volume_reported_spot_usd_1d",
+      "TxTfrCnt"
+    ],
+    "layer": "L6",
+    "signal_buy": null,
+    "signal_sell": "突然飙升 = 大额归集或机构动作",
+    "caveat": "受闪电网络分流影响；转账笔数上升会压低该值",
+    "history_note": "2017 年曾出现极端尖峰，与大额归集相关",
+    "chart_type": "line",
+    "y_axis_label": "USD/笔",
+    "unit": "USD",
+    "display_order": 6700,
+    "is_active": true
+  },
+  {
+    "indicator_id": "price_address_divergence",
+    "name_cn": "价格-地址背离",
+    "name_en": "Price-Address Divergence",
+    "formula": "(PriceUSD/PriceUSD.shift(30)-1) - (AdrActCnt/AdrActCnt.shift(30)-1)",
+    "deps": [
+      "PriceUSD",
+      "AdrActCnt"
+    ],
+    "layer": "L6",
+    "signal_buy": "负值扩大 = 价跌但链上活跃度未同步恶化",
+    "signal_sell": "正值且扩大（> 0.1）= 价涨量不跟，警惕顶部",
+    "caveat": "滞后指标；30 日窗口对结构性变化反应慢",
+    "history_note": "逃顶得分组件之一",
+    "chart_type": "area",
+    "y_axis_label": "背离度",
+    "unit": "%",
+    "display_order": 6800,
+    "is_active": true
+  },
+  {
+    "indicator_id": "tx_per_active_address",
+    "name_cn": "人均交易笔数",
+    "name_en": "Transactions per Active Address",
+    "formula": "TxCnt / AdrActCnt",
+    "deps": [
+      "TxCnt",
+      "AdrActCnt"
+    ],
+    "layer": "L6",
+    "signal_buy": "< 1.5（活跃地址多但交易少，投机降温）",
+    "signal_sell": "> 6（单地址高频交易，过热）",
+    "caveat": "ETH 大量交易来自智能合约与 L2 结算，该比值结构性高于 BTC，与 BTC 不可直接比较",
+    "history_note": "投机高峰期该比值明显抬升，熊市期间回落",
+    "chart_type": "line",
+    "y_axis_label": "笔",
+    "unit": "笔",
+    "display_order": 6900,
+    "is_active": true
+  }
+]
