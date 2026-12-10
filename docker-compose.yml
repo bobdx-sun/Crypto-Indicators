@@ -1,0 +1,43 @@
+# docker-compose.yml — 一键部署（规格书 §10 交付物 6）
+#
+#   docker compose up -d --build
+#   访问 http://localhost:8000
+#
+# 首次启动会自动执行全量 ETL（18 个原子指标，约 3-5 分钟），
+# 数据库持久化在 ./data 目录。
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: btc-onchain-web
+    ports:
+      - "8000:8000"
+    environment:
+      - BTC_DB_PATH=/app/data/btc_indicators.db
+      - BTC_FRONTEND_DIST=/app/frontend/dist
+      - PORT=8000
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+  # 每日定时更新（北京时间 08:00 = UTC 00:00）
+  # 与 GitHub Actions 二选一；自托管 VPS 场景用这个。
+  updater:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: btc-onchain-updater
+    environment:
+      - BTC_DB_PATH=/app/data/btc_indicators.db
+    volumes:
+      - ./data:/app/data
+    entrypoint: ["sh", "-c", "while true; do python backend/etl.py --mode auto; sleep 86400; done"]
+    restart: unless-stopped

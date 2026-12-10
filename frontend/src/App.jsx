@@ -1,0 +1,189 @@
+/**
+ * App.jsx — 应用主框架
+ *
+ * 布局（§7）：
+ *   顶部导航栏（Logo + 分类下拉 + 搜索）
+ *   主页：最新数据摘要卡片 + 抄底/逃顶得分
+ *   详情：左列表 + 右详情（桌面双列，移动端单列折叠）
+ */
+
+import { useEffect, useMemo, useState } from 'react'
+import { api } from './api'
+import { t } from './i18n'
+import { formatValue } from './format'
+import Navbar from './components/Navbar'
+import ScorePanel from './components/ScorePanel'
+import SummaryGrid from './components/SummaryGrid'
+import IndicatorList from './components/IndicatorList'
+import IndicatorDetail from './components/IndicatorDetail'
+import { FooterDisclaimer } from './components/Disclaimer'
+
+export default function App() {
+  const [summary, setSummary] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+
+  const [search, setSearch] = useState('')
+  const [layer, setLayer] = useState('')
+  const [selectedId, setSelectedId] = useState(null)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+
+  // 移动端默认折叠侧栏
+  useEffect(() => {
+    if (window.innerWidth < 900) setSidebarCollapsed(true)
+  }, [])
+
+  const loadSummary = async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await api.getSummary()
+      setSummary(res)
+    } catch (e) {
+      setError(e.message || t('loadFailed'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadSummary()
+  }, [])
+
+  // 支持 URL hash 直达某个指标，便于分享与刷新保持状态
+  useEffect(() => {
+    const applyHash = () => {
+      const h = window.location.hash.replace(/^#\/?/, '')
+      if (h) setSelectedId(h)
+    }
+    applyHash()
+    window.addEventListener('hashchange', applyHash)
+    return () => window.removeEventListener('hashchange', applyHash)
+  }, [])
+
+  const selectIndicator = (id) => {
+    setSelectedId(id)
+    window.location.hash = id
+  }
+
+  const clearSelection = () => {
+    setSelectedId(null)
+    window.location.hash = ''
+  }
+
+  const allIndicators = summary?.indicators || []
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return allIndicators.filter((ind) => {
+      if (layer && ind.layer !== layer) return false
+      if (!q) return true
+      return (
+        ind.name_cn?.toLowerCase().includes(q) ||
+        ind.name_en?.toLowerCase().includes(q) ||
+        ind.indicator_id?.toLowerCase().includes(q) ||
+        ind.formula?.toLowerCase().includes(q)
+      )
+    })
+  }, [allIndicators, search, layer])
+
+  const selected = useMemo(
+    () => allIndicators.find((i) => i.indicator_id === selectedId) || null,
+    [allIndicators, selectedId]
+  )
+
+  return (
+    <div className="app">
+      <Navbar
+        search={search}
+        onSearchChange={setSearch}
+        layer={layer}
+        onLayerChange={setLayer}
+        onLogoClick={clearSelection}
+        totalCount={allIndicators.length}
+      />
+
+      {loading && <div className="page-loading">{t('loading')}</div>}
+
+      {error && (
+        <div className="page-error">
+          <p>{t('loadFailed')}：{error}</p>
+          <button className="btn" onClick={loadSummary}>{t('retry')}</button>
+        </div>
+      )}
+
+      {!loading && !error && summary && (
+        <main className="main">
+          {/* 顶部状态条 */}
+          <section className="hero">
+            <div className="hero-stat">
+              <span className="hero-label">{t('price')}</span>
+              <strong className="hero-price">
+                ${summary.price_usd ? formatValue(summary.price_usd, 'USD') : '—'}
+              </strong>
+            </div>
+            <div className="hero-stat">
+              <span className="hero-label">{t('dataDate')}</span>
+              <strong>{summary.date || '—'}</strong>
+            </div>
+            <div className="hero-stat">
+              <span className="hero-label">指标数量</span>
+              <strong>{summary.count}</strong>
+            </div>
+            <div className="hero-note">
+              数据每日北京时间 08:00 自动更新（GitHub Actions）
+            </div>
+          </section>
+
+          {selected ? (
+            <div className="layout-detail">
+              <IndicatorList
+                indicators={filtered}
+                selectedId={selectedId}
+                onSelect={selectIndicator}
+                collapsed={sidebarCollapsed}
+                onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+              />
+              <div className="content">
+                <IndicatorDetail
+                  indicator={selected}
+                  onBack={clearSelection}
+                  disclaimer={summary.disclaimer_card}
+                />
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="score-row">
+                <ScorePanel
+                  type="bottom"
+                  score={summary.bottom_score?.score ?? 0}
+                  maxScore={summary.bottom_score?.max_score ?? 4}
+                  conditions={summary.bottom_score?.conditions_met || []}
+                />
+                <ScorePanel
+                  type="top"
+                  score={summary.top_score?.score ?? 0}
+                  maxScore={summary.top_score?.max_score ?? 4}
+                  conditions={summary.top_score?.conditions_met || []}
+                />
+              </div>
+
+              {filtered.length === 0 ? (
+                <p className="empty-hint">没有匹配的指标，换个关键词试试。</p>
+              ) : (
+                <SummaryGrid
+                  indicators={filtered}
+                  onSelect={selectIndicator}
+                  disclaimer={summary.disclaimer_card}
+                />
+              )}
+            </>
+          )}
+        </main>
+      )}
+
+      <FooterDisclaimer text={summary?.disclaimer_footer} />
+    </div>
+  )
+}

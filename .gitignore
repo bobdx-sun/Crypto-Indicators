@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# 数据库与缓存（体积大，可由 ETL 重新生成）
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.csv
+data/*.parquet
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# 日志
+*.log
+etl_*.log
+
+# 环境与编辑器
+.env
+.env.local
+.DS_Store
+.vscode/
+.idea/

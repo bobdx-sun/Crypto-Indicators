@@ -1,0 +1,134 @@
+# .github/workflows/daily_update.yml — 每日数据更新（规格书 §9 CI/CD）
+#
+# 触发：每天北京时间 08:00（UTC 00:00），也可手动触发。
+# 流程：拉取增量数据 → 校验新鲜度 → 构建前端 → （可选）部署 → 失败告警。
+#
+# 需要的 Secrets（均为可选，缺省时对应步骤自动跳过）：
+#   VERCEL_TOKEN / VERCEL_ORG_ID / VERCEL_PROJECT_ID   部署到 Vercel
+#   SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / ALERT_TO   邮件告警
+
+name: Daily Data Update
+
+on:
+  schedule:
+    # UTC 00:00 = 北京时间 08:00
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'ETL 模式'
+        required: false
+        default: 'auto'
+        type: choice
+        options: [auto, full, incr]
+
+concurrency:
+  group: daily-update
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install Python deps
+        run: pip install -r requirements.txt
+
+      - name: Restore database cache
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: btc-db-${{ github.run_id }}
+          restore-keys: |
+            btc-db-
+
+      - name: Run ETL
+        env:
+          BTC_DB_PATH: ${{ github.workspace }}/data/btc_indicators.db
+        run: |
+          MODE="${{ inputs.mode || 'auto' }}"
+          python backend/etl.py --mode "$MODE" | tee etl_run.log
+
+      - name: Verify data freshness
+        env:
+          BTC_DB_PATH: ${{ github.workspace }}/data/btc_indicators.db
+        run: |
+          python backend/etl.py --check
+          python - <<'PY'
+          import os, sys, sqlite3
+          from datetime import date, datetime, timedelta
+          db = os.environ.get("BTC_DB_PATH", "data/btc_indicators.db")
+          conn = sqlite3.connect(db)
+          row = conn.execute("SELECT MAX(date) FROM derived_indicators").fetchone()
+          latest = row[0] if row else None
+          print(f"派生指标最新日期: {latest}")
+          if not latest:
+              print("::error::数据库为空，ETL 未产出数据")
+              sys.exit(1)
+          stale_days = (date.today() - datetime.fromisoformat(latest).date()).days
+          print(f"数据滞后 {stale_days} 天")
+          # §9 监控：连续 3 天数据缺失 → 失败并触发告警
+          if stale_days >= 3:
+              print(f"::error::数据已滞后 {stale_days} 天（>=3 天），请检查 Coin Metrics API")
+              sys.exit(1)
+          PY
+
+      - name: Upload ETL log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: etl-log-${{ github.run_id }}
+          path: etl_run.log
+          retention-days: 30
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Deploy to Vercel
+        if: ${{ secrets.VERCEL_TOKEN != '' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          npx vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          npx vercel build --prod --token="$VERCEL_TOKEN"
+          npx vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+
+      - name: Email alert on failure
+        if: failure() && env.SMTP_HOST != ''
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_HOST }}
+          server_port: ${{ secrets.SMTP_PORT }}
+          username: ${{ secrets.SMTP_USER }}
+          password: ${{ secrets.SMTP_PASS }}
+          subject: '⚠️ BTC 链上指标数据更新失败'
+          to: ${{ secrets.ALERT_TO }}
+          from: ${{ secrets.SMTP_USER }}
+          body: |
+            每日数据更新任务失败。
+            仓库：${{ github.repository }}
+            运行：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            请检查 Coin Metrics API 可用性与限流情况。
