@@ -3,15 +3,38 @@
 #   docker compose up -d --build
 #   访问 http://localhost:8000
 #
-# 首次启动会自动执行全量 ETL（18 个原子指标，约 3-5 分钟），
-# 数据库持久化在 ./data 目录。
+# 启动顺序：init（一次性 ETL，约 1 分钟）→ web（API + 前端）+ updater（每日增量）
+# 三个服务共用同一个镜像，数据库放在命名卷 btc-data 中。
+#
+# 为什么用命名卷而不是 ./data 绑定挂载：
+# Windows Docker Desktop 的绑定挂载走虚拟文件系统，SQLite 的 WAL 锁在上面
+# 可靠性明显变差（偶发 database is locked）。命名卷在容器内是原生文件系统，稳。
+# 需要把数据拿到宿主机时：
+#   docker compose cp web:/app/data/btc_indicators.db ./backup.db
 
 services:
-  web:
+  # 一次性初始化：首次全量拉取，之后增量；跑完即退出
+  init:
     build:
       context: .
       dockerfile: Dockerfile
+    image: btc-onchain:latest
+    container_name: btc-onchain-init
+    command: ["python", "backend/etl.py", "--mode", "auto"]
+    environment:
+      - BTC_DB_PATH=/app/data/btc_indicators.db
+    volumes:
+      - btc-data:/app/data
+    restart: "no"
+
+  # API + 前端静态托管
+  web:
+    image: btc-onchain:latest
     container_name: btc-onchain-web
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    command: ["python", "backend/main.py"]
     ports:
       - "8000:8000"
     environment:
@@ -19,25 +42,36 @@ services:
       - BTC_FRONTEND_DIST=/app/frontend/dist
       - PORT=8000
     volumes:
-      - ./data:/app/data
+      - btc-data:/app/data
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
       interval: 60s
       timeout: 10s
       retries: 5
-      start_period: 300s
+      start_period: 30s
 
-  # 每日定时更新（北京时间 08:00 = UTC 00:00）
-  # 与 GitHub Actions 二选一；自托管 VPS 场景用这个。
+  # 每日定时更新：先睡一天再更新，避免与 init 争抢数据库
   updater:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: btc-onchain:latest
     container_name: btc-onchain-updater
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    entrypoint:
+      - sh
+      - -c
+      - |
+        echo "[updater] 每日增量更新已启用（每 24 小时一次）"
+        while true; do
+          sleep 86400
+          python backend/etl.py --mode auto || echo "[updater] ETL 失败，等待下一个周期"
+        done
     environment:
       - BTC_DB_PATH=/app/data/btc_indicators.db
     volumes:
-      - ./data:/app/data
-    entrypoint: ["sh", "-c", "while true; do python backend/etl.py --mode auto; sleep 86400; done"]
+      - btc-data:/app/data
     restart: unless-stopped
+
+volumes:
+  btc-data:

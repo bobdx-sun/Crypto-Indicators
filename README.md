@@ -99,7 +99,29 @@ docker compose up -d --build
 # 访问 http://localhost:8000
 ```
 
-首次启动会自动执行全量 ETL，数据库持久化在 `./data`。
+三个容器各司其职：
+
+| 服务 | 作用 |
+|---|---|
+| `init` | 一次性跑 ETL（首次全量约 1 分钟），跑完即退出 |
+| `web` | API + 前端静态托管，`restart: unless-stopped` |
+| `updater` | 每 24 小时执行一次增量更新 |
+
+`web` 与 `updater` 都等 `init` 成功退出后才启动，避免多个容器同时写同一个 SQLite。
+
+数据库放在命名卷 `btc-data`（Windows 绑定挂载上 SQLite 的 WAL 锁不稳定，命名卷更可靠）：
+
+```bash
+# 备份数据库到宿主机
+docker compose cp web:/app/data/btc_indicators.db ./backup.db
+
+# 查看运行状态 / 日志
+docker compose ps
+docker compose logs -f web
+
+# 停止（保留数据）
+docker compose down
+```
 
 ---
 

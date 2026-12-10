@@ -29,5 +29,7 @@ RUN mkdir -p /app/data
 VOLUME ["/app/data"]
 EXPOSE 8000
 
-# 首次启动若数据库为空则自动全量拉取（可能耗时数分钟），随后启动 API
-CMD ["sh", "-c", "python backend/etl.py --mode auto && python backend/main.py"]
+# 默认只启动 API。数据初始化与每日更新由 docker-compose 的 init / updater 服务负责，
+# 避免多个容器同时对同一个 SQLite 执行 ETL 造成锁冲突。
+# 单独 docker run 时如需自动初始化：docker run -p 8000:8000 btc-onchain sh -c "python backend/etl.py && python backend/main.py"
+CMD ["python", "backend/main.py"]
