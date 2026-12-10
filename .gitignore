@@ -27,3 +27,7 @@ etl_*.log
 .DS_Store
 .vscode/
 .idea/
+
+# 调试截图
+.shot_*.png
+shot_*.png
