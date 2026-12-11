@@ -88,6 +88,16 @@ export const api = {
 
   getHealth: () => request('/health', { asset: currentAsset }),
   getEtlRuns: (limit = 14) => request('/etl-runs', { limit, asset: currentAsset }),
+
+  /** 周期叠加（「三线合一」）：按距锚点月数对齐的多周期曲线 */
+  getCycleOverlay: ({ indicatorId = 'mvrv', monthsBefore = 0, monthsAfter = 72, step = 3 } = {}) =>
+    request('/cycle-overlay', {
+      asset: currentAsset,
+      indicator_id: indicatorId,
+      months_before: monthsBefore,
+      months_after: monthsAfter,
+      step,
+    }),
 }
 
 /** 最近 N 天的 ISO 日期字符串（用于首屏只加载 180 天，§7 性能） */

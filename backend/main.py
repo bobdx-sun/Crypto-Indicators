@@ -33,6 +33,7 @@ from fastapi.staticfiles import StaticFiles
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import database as db                                        # noqa: E402
+import cycle_overlay as cyc                                  # noqa: E402
 from indicators_calc import compute_scores                  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -394,6 +395,40 @@ def get_etl_runs(limit: int = Query(14, ge=1, le=90),
     """§9 监控：ETL 运行日志。"""
     a = _resolve_asset(asset)
     return {"asset": a, "runs": db.get_recent_runs(limit, db.db_path_for(a))}
+
+
+@app.get("/api/cycle-overlay")
+def get_cycle_overlay(
+    indicator_id: str = Query("mvrv", description="要叠加的指标 id，或 price_index"),
+    months_before: int = Query(0, ge=0, le=60,
+                               description="锚点前显示多少个月（0 = 与原图一致，只画锚点后）"),
+    months_after: int = Query(72, ge=6, le=180, description="锚点后显示多少个月"),
+    step: int = Query(3, ge=1, le=30, description="降采样步长（天）"),
+    asset: str | None = Query(None, description="btc | eth，缺省 btc"),
+) -> dict:
+    """
+    周期叠加（「三线合一」）：把同一指标按「距锚点事件的月数」重新对齐后叠加。
+
+    BTC 锚点为 4 次减半；ETH 无减半机制，锚点取 3 次发行骤降事件
+    （拜占庭 / 君士坦丁堡 / 合并），降幅与间隔均不规整，仅作相对位置参考。
+    """
+    a = _resolve_asset(asset)
+    db_path = db.db_path_for(a)
+    if not cyc.supports(a):
+        raise HTTPException(status_code=400, detail=f"资产 {a} 无周期锚点定义")
+
+    if indicator_id != cyc.PRICE_INDEX_ID:
+        meta = db.get_indicator_meta(indicator_id, db_path)
+        if not meta:
+            raise HTTPException(status_code=404, detail=f"指标不存在: {indicator_id}")
+
+    result = cyc.build_overlay(a, indicator_id, db_path,
+                               months_before=months_before,
+                               months_after=months_after,
+                               step=step)
+    result["options"] = cyc.options_for(a, db_path)
+    result["disclaimer"] = DISCLAIMER_CARD
+    return result
 
 
 # --------------------------------------------------------------------------

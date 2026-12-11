@@ -16,7 +16,11 @@ import ScorePanel from './components/ScorePanel'
 import SummaryGrid from './components/SummaryGrid'
 import IndicatorList from './components/IndicatorList'
 import IndicatorDetail from './components/IndicatorDetail'
+import CycleOverlayPanel from './components/CycleOverlayPanel'
 import { FooterDisclaimer } from './components/Disclaimer'
+
+/** 周期叠加视图在 URL hash 中的占位符 */
+const CYCLE_HASH = 'cycle'
 
 export default function App() {
   const [summary, setSummary] = useState(null)
@@ -27,6 +31,8 @@ export default function App() {
   const [layer, setLayer] = useState('')
   const [selectedId, setSelectedId] = useState(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  // 周期叠加视图（「三线合一」）与指标详情互斥
+  const [cycleView, setCycleView] = useState(false)
 
   // 资产列表与当前资产
   const [assets, setAssets] = useState([])
@@ -76,7 +82,13 @@ export default function App() {
   useEffect(() => {
     const applyHash = () => {
       const h = window.location.hash.replace(/^#\/?/, '')
-      if (h) setSelectedId(h)
+      if (h === CYCLE_HASH) {
+        setCycleView(true)
+        setSelectedId(null)
+      } else if (h) {
+        setCycleView(false)
+        setSelectedId(h)
+      }
     }
     applyHash()
     window.addEventListener('hashchange', applyHash)
@@ -84,12 +96,20 @@ export default function App() {
   }, [])
 
   const selectIndicator = (id) => {
+    setCycleView(false)
     setSelectedId(id)
     window.location.hash = id
   }
 
+  const openCycleView = () => {
+    setSelectedId(null)
+    setCycleView(true)
+    window.location.hash = CYCLE_HASH
+  }
+
   const clearSelection = () => {
     setSelectedId(null)
+    setCycleView(false)
     window.location.hash = ''
   }
 
@@ -99,6 +119,7 @@ export default function App() {
     setAsset(next)
     setAssetState(next)
     setSelectedId(null)
+    setCycleView(false)
     setLayer('')
     setSearch('')
     window.location.hash = ''
@@ -173,12 +194,23 @@ export default function App() {
               <span className="hero-label">指标数量</span>
               <strong>{summary.count}</strong>
             </div>
+            <button
+              className={`hero-btn${cycleView ? ' hero-btn-active' : ''}`}
+              onClick={() => (cycleView ? clearSelection() : openCycleView())}
+            >
+              周期叠加（三线合一）
+            </button>
             <div className="hero-note">
               数据每日北京时间 08:00 自动更新（GitHub Actions）
             </div>
           </section>
 
-          {selected ? (
+          {cycleView ? (
+            <CycleOverlayPanel
+              asset={asset}
+              disclaimer={summary.disclaimer_card}
+            />
+          ) : selected ? (
             <div className="layout-detail">
               <IndicatorList
                 indicators={filtered}
