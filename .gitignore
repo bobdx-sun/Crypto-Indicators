@@ -31,3 +31,6 @@ etl_*.log
 # 调试截图
 .shot_*.png
 shot_*.png
+
+# WorkBuddy 临时产物
+*.miora
