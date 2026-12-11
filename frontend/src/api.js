@@ -90,13 +90,20 @@ export const api = {
   getEtlRuns: (limit = 14) => request('/etl-runs', { limit, asset: currentAsset }),
 
   /** 周期叠加（「三线合一」）：按距锚点月数对齐的多周期曲线 */
-  getCycleOverlay: ({ indicatorId = 'mvrv', monthsBefore = 0, monthsAfter = 72, step = 3 } = {}) =>
+  getCycleOverlay: ({
+    indicatorId = 'mvrv',
+    monthsBefore = 0,
+    monthsAfter = 72,
+    step = 3,
+    anchorSet = null,
+  } = {}) =>
     request('/cycle-overlay', {
       asset: currentAsset,
       indicator_id: indicatorId,
       months_before: monthsBefore,
       months_after: monthsAfter,
       step,
+      ...(anchorSet ? { anchor_set: anchorSet } : {}),
     }),
 }
 

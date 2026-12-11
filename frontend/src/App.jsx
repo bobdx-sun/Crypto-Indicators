@@ -82,7 +82,8 @@ export default function App() {
   useEffect(() => {
     const applyHash = () => {
       const h = window.location.hash.replace(/^#\/?/, '')
-      if (h === CYCLE_HASH) {
+      // #cycle 或 #cycle/<锚点集 id>（如 #cycle/halving）都进周期叠加视图
+      if (h === CYCLE_HASH || h.startsWith(`${CYCLE_HASH}/`)) {
         setCycleView(true)
         setSelectedId(null)
       } else if (h) {

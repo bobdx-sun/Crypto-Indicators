@@ -404,13 +404,15 @@ def get_cycle_overlay(
                                description="锚点前显示多少个月（0 = 与原图一致，只画锚点后）"),
     months_after: int = Query(72, ge=6, le=180, description="锚点后显示多少个月"),
     step: int = Query(3, ge=1, le=30, description="降采样步长（天）"),
+    anchor_set: str | None = Query(None, description="锚点集 id，缺省用该资产默认集"),
     asset: str | None = Query(None, description="btc | eth，缺省 btc"),
 ) -> dict:
     """
     周期叠加（「三线合一」）：把同一指标按「距锚点事件的月数」重新对齐后叠加。
 
-    BTC 锚点为 4 次减半；ETH 无减半机制，锚点取 3 次发行骤降事件
+    BTC 锚点为 4 次减半；ETH 无减半机制，默认锚点取 3 次发行骤降事件
     （拜占庭 / 君士坦丁堡 / 合并），降幅与间隔均不规整，仅作相对位置参考。
+    ETH 可用 anchor_set=halving 改用 BTC 减半日期作为 X 轴。
     """
     a = _resolve_asset(asset)
     db_path = db.db_path_for(a)
@@ -422,11 +424,17 @@ def get_cycle_overlay(
         if not meta:
             raise HTTPException(status_code=404, detail=f"指标不存在: {indicator_id}")
 
-    result = cyc.build_overlay(a, indicator_id, db_path,
-                               months_before=months_before,
-                               months_after=months_after,
-                               step=step)
+    try:
+        result = cyc.build_overlay(a, indicator_id, db_path,
+                                   months_before=months_before,
+                                   months_after=months_after,
+                                   step=step,
+                                   anchor_set=anchor_set)
+    except KeyError as e:
+        raise HTTPException(status_code=400, detail=str(e).strip("'\""))
+
     result["options"] = cyc.options_for(a, db_path)
+    result["anchor_sets"] = cyc.anchor_sets_for(a)
     result["disclaimer"] = DISCLAIMER_CARD
     return result
 

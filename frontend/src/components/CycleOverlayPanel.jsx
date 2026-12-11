@@ -7,7 +7,7 @@
  * BTC 锚点 = 4 次减半；ETH 锚点 = 3 次发行骤降事件（无减半机制）。
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { t } from '../i18n'
 import { formatWithUnit } from '../format'
@@ -20,6 +20,13 @@ const RANGES = [
   { id: '72', label: '后 72 个月', after: 72 },
 ]
 
+/** 从 #cycle/<锚点集 id> 读出锚点集，支持深链分享 */
+function readAnchorSetFromHash() {
+  const h = window.location.hash.replace(/^#\/?/, '')
+  if (!h.startsWith('cycle/')) return null
+  return h.split('/')[1] || null
+}
+
 export default function CycleOverlayPanel({ asset = 'btc', disclaimer }) {
   const [indicatorId, setIndicatorId] = useState('mvrv')
   const [range, setRange] = useState('72')
@@ -29,6 +36,16 @@ export default function CycleOverlayPanel({ asset = 'btc', disclaimer }) {
   // h1 减半前 18 个月里藏着 2011-06-04 的 MVRV 7.74（全历史最高），
   // 画进去会把 Y 轴撑高、把三条主峰压扁。
   const [showBefore, setShowBefore] = useState(false)
+  // 锚点集：null = 用后端默认（BTC 减半 / ETH 发行骤降）。
+  // ETH 额外提供「BTC 减半」集，用来观察 ETH 是否跟随 BTC 的四年周期。
+  // 初值取自 URL hash（#cycle/halving），便于深链分享。
+  const [anchorSet, setAnchorSet] = useState(readAnchorSetFromHash)
+
+  // 切锚点集时同步 hash
+  const chooseAnchorSet = (id) => {
+    setAnchorSet(id)
+    window.location.hash = id ? `cycle/${id}` : 'cycle'
+  }
   const [overlay, setOverlay] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -43,6 +60,7 @@ export default function CycleOverlayPanel({ asset = 'btc', disclaimer }) {
         monthsBefore: showBefore ? 18 : 0,
         monthsAfter: after,
         step: 3,
+        anchorSet,
       })
       setOverlay(res)
     } catch (e) {
@@ -51,26 +69,49 @@ export default function CycleOverlayPanel({ asset = 'btc', disclaimer }) {
     } finally {
       setLoading(false)
     }
-  }, [indicatorId, range, showBefore])
+  }, [indicatorId, range, showBefore, anchorSet])
 
   useEffect(() => {
     load()
   }, [load])
 
-  // 切换资产时回到默认指标（两个资产的可叠加指标集可能不同）
+  // 切换资产时回到默认指标与默认锚点集
+  // （两个资产的可叠加指标集、可用锚点集都可能不同）。
+  // 必须跳过首次挂载，否则会把 #cycle/halving 的深链初值冲掉。
+  const prevAssetRef = useRef(asset)
   useEffect(() => {
+    if (prevAssetRef.current === asset) return
+    prevAssetRef.current = asset
     setIndicatorId('mvrv')
+    setAnchorSet(null)
   }, [asset])
 
   const options = overlay?.options || []
   const anchors = overlay?.anchors || []
   const windows = overlay?.windows || []
-  const isEth = asset === 'eth'
+  const anchorSets = overlay?.anchor_sets || []
+  const currentAnchorSet = overlay?.anchor_set || null
 
   return (
     <div className="cycle-panel">
       <section className="card">
         <div className="chart-toolbar">
+          {anchorSets.length > 1 && (
+            <div className="toolbar-group">
+              <span className="toolbar-label">锚点</span>
+              {anchorSets.map((s) => (
+                <button
+                  key={s.id}
+                  className={`chip ${currentAnchorSet === s.id ? 'chip-active' : ''}`}
+                  onClick={() => chooseAnchorSet(s.id)}
+                  title={s.note || s.x_axis_label}
+                >
+                  {s.anchor_name}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="toolbar-group">
             <span className="toolbar-label">指标</span>
             {options.map((o) => (
@@ -213,12 +254,8 @@ export default function CycleOverlayPanel({ asset = 'btc', disclaimer }) {
           </tbody>
         </table>
         </div>
-        {isEth && (
-          <p className="cycle-note">
-            ETH 没有减半机制。这里的锚点是三次「发行骤降」事件，降幅与间隔都不规整
-            （-40% / -33% / -90%；间隔 16 个月与 43 个月），因此只能看相对位置，
-            不能等同于 BTC 的四年减半周期。
-          </p>
+        {overlay?.anchor_note && (
+          <p className="cycle-note">{overlay.anchor_note}</p>
         )}
       </section>
 

@@ -4,13 +4,16 @@ cycle_overlay.py — 周期叠加图（「三线合一」）
 把同一个指标按「距离锚点事件的月数」重新对齐后叠到一张图上，
 用来观察不同周期在同一相对位置上的表现是否重复。
 
-锚点事件（按资产）：
-  BTC —— 4 次减半（区块奖励减半，间隔约 4 年，节奏规整）
-  ETH —— 没有减半机制。这里取 3 次「发行骤降」事件作为等价锚点：
+锚点事件（按资产，可多套切换）：
+  BTC —— 「减半」：4 次减半（区块奖励减半，间隔约 4 年，节奏规整）
+  ETH —— 「发行骤降」（默认）：ETH 没有减半机制，取 3 次发行骤降事件作为等价锚点：
          拜占庭（5→3 ETH）、君士坦丁堡（3→2 ETH）、合并（PoW→PoS，发行量降约 90%）。
-         注意：三者降幅不同（-40% / -33% / -90%），间隔也不规整
+         三者降幅不同（-40% / -33% / -90%），间隔也不规整
          （2017-10 → 2019-02 仅 16 个月，2019-02 → 2022-09 为 43 个月），
-         因此 ETH 的叠加只能看「发行骤降后的相对位置」，不能等同于 BTC 的减半周期。
+         因此只能看「发行骤降后的相对位置」，不能等同于 BTC 的减半周期。
+       —— 「BTC 减半」：借用 BTC 的减半日期作为 X 轴，看 ETH 是否跟随 BTC 的四年周期。
+         只保留 2016 / 2020 / 2024 三次 —— ETH 的 MVRV 数据从 2015-08-08 才有，
+         2012 年那次减半对 ETH 没有意义。
 
 口径说明：
   - 月数 = (日期 - 锚点日期).days / 30.4375，锚点当日为 0，负数为锚点之前。
@@ -39,32 +42,68 @@ MONTH_DAYS = 30.4375
 
 CYCLE_ANCHORS: dict[str, dict[str, Any]] = {
     "btc": {
-        "anchor_name": "减半",
-        "anchor_name_en": "Halving",
-        "x_axis_label": "距离减半的月数",
-        "events": [
-            {"id": "h1", "date": "2012-11-28", "label": "2012.11.28 减半",
-             "note": "区块奖励 50 → 25 BTC", "block": 210000},
-            {"id": "h2", "date": "2016-07-09", "label": "2016.07.09 减半",
-             "note": "区块奖励 25 → 12.5 BTC", "block": 420000},
-            {"id": "h3", "date": "2020-05-11", "label": "2020.05.11 减半",
-             "note": "区块奖励 12.5 → 6.25 BTC", "block": 630000},
-            {"id": "h4", "date": "2024-04-20", "label": "2024.04.20 减半",
-             "note": "区块奖励 6.25 → 3.125 BTC", "block": 840000},
-        ],
+        "default": "halving",
+        "sets": {
+            "halving": {
+                "anchor_name": "减半",
+                "anchor_name_en": "Halving",
+                "x_axis_label": "距离减半的月数",
+                "note": None,
+                "events": [
+                    {"id": "h1", "date": "2012-11-28", "label": "2012.11.28 减半",
+                     "note": "区块奖励 50 → 25 BTC", "block": 210000},
+                    {"id": "h2", "date": "2016-07-09", "label": "2016.07.09 减半",
+                     "note": "区块奖励 25 → 12.5 BTC", "block": 420000},
+                    {"id": "h3", "date": "2020-05-11", "label": "2020.05.11 减半",
+                     "note": "区块奖励 12.5 → 6.25 BTC", "block": 630000},
+                    {"id": "h4", "date": "2024-04-20", "label": "2024.04.20 减半",
+                     "note": "区块奖励 6.25 → 3.125 BTC", "block": 840000},
+                ],
+            },
+        },
     },
     "eth": {
-        "anchor_name": "发行骤降",
-        "anchor_name_en": "Issuance Cut",
-        "x_axis_label": "距离发行骤降事件的月数",
-        "events": [
-            {"id": "e1", "date": "2017-10-16", "label": "2017.10.16 拜占庭",
-             "note": "区块奖励 5 → 3 ETH（-40%）", "block": 4370000},
-            {"id": "e2", "date": "2019-02-28", "label": "2019.02.28 君士坦丁堡",
-             "note": "区块奖励 3 → 2 ETH（-33%）", "block": 7280000},
-            {"id": "e3", "date": "2022-09-15", "label": "2022.09.15 合并",
-             "note": "PoW → PoS，发行量降约 90%", "block": 15537394},
-        ],
+        "default": "issuance",
+        "sets": {
+            # ETH 自己的事件：三次发行骤降。降幅与间隔都不规整。
+            "issuance": {
+                "anchor_name": "发行骤降",
+                "anchor_name_en": "Issuance Cut",
+                "x_axis_label": "距离发行骤降事件的月数",
+                "note": ("ETH 没有减半机制。这里的锚点是三次「发行骤降」事件，"
+                         "降幅与间隔都不规整（-40% / -33% / -90%；间隔 16 个月与 43 个月），"
+                         "因此只能看相对位置，不能等同于 BTC 的四年减半周期。"),
+                "events": [
+                    {"id": "e1", "date": "2017-10-16", "label": "2017.10.16 拜占庭",
+                     "note": "区块奖励 5 → 3 ETH（-40%）", "block": 4370000},
+                    {"id": "e2", "date": "2019-02-28", "label": "2019.02.28 君士坦丁堡",
+                     "note": "区块奖励 3 → 2 ETH（-33%）", "block": 7280000},
+                    {"id": "e3", "date": "2022-09-15", "label": "2022.09.15 合并",
+                     "note": "PoW → PoS，发行量降约 90%", "block": 15537394},
+                ],
+            },
+            # 借用 BTC 减半节奏：加密市场周期主要由 BTC 带动，
+            # 用同一套时间轴可以看 ETH 是否跟着 BTC 的减半周期走。
+            # h1（2012-11-28）被剔除 —— ETH 的 MVRV 数据从 2015-08-08 才有。
+            "halving": {
+                "anchor_name": "BTC 减半",
+                "anchor_name_en": "BTC Halving",
+                "x_axis_label": "距离 BTC 减半的月数",
+                "note": ("锚点借用 BTC 的减半日期，看 ETH 是否跟随 BTC 的四年周期。"
+                         "2012 年那次减半已剔除 —— ETH 的链上数据从 2015-08 才有。"
+                         "注意这不代表 ETH 自身有减半机制，X 轴只是借用 BTC 的时间轴。"
+                         "另：ETH 最早几天（2015-08）的 MVRV 高达 5–6，因为当时实现市值极小、"
+                         "分母不可靠，落在「锚点前 11–12 个月」窗口里只有 2 天样本。"),
+                "events": [
+                    {"id": "h2", "date": "2016-07-09", "label": "2016.07.09 BTC 减半",
+                     "note": "区块奖励 25 → 12.5 BTC", "block": 420000},
+                    {"id": "h3", "date": "2020-05-11", "label": "2020.05.11 BTC 减半",
+                     "note": "区块奖励 12.5 → 6.25 BTC", "block": 630000},
+                    {"id": "h4", "date": "2024-04-20", "label": "2024.04.20 BTC 减半",
+                     "note": "区块奖励 6.25 → 3.125 BTC", "block": 840000},
+                ],
+            },
+        },
     },
 }
 
@@ -135,11 +174,36 @@ def supports(asset: str) -> bool:
     return (asset or "").lower() in CYCLE_ANCHORS
 
 
-def anchors_for(asset: str) -> dict[str, Any]:
+def anchor_sets_for(asset: str) -> list[dict[str, Any]]:
+    """列出该资产可用的锚点集（供前端切换）。"""
+    a = (asset or "btc").lower()
+    cfg = CYCLE_ANCHORS.get(a)
+    if not cfg:
+        return []
+    return [
+        {
+            "id": key,
+            "anchor_name": s["anchor_name"],
+            "x_axis_label": s["x_axis_label"],
+            "n_events": len(s["events"]),
+            "note": s.get("note"),
+            "is_default": key == cfg["default"],
+        }
+        for key, s in cfg["sets"].items()
+    ]
+
+
+def anchors_for(asset: str, anchor_set: str | None = None) -> dict[str, Any]:
     a = (asset or "btc").lower()
     if a not in CYCLE_ANCHORS:
         raise ValueError(f"资产 {asset!r} 无周期锚点定义")
-    return CYCLE_ANCHORS[a]
+    cfg = CYCLE_ANCHORS[a]
+    key = (anchor_set or cfg["default"]).lower()
+    if key not in cfg["sets"]:
+        raise KeyError(
+            f"资产 {a} 没有锚点集 {anchor_set!r}，可选：{', '.join(cfg['sets'])}"
+        )
+    return cfg["sets"][key]
 
 
 # --------------------------------------------------------------------------
@@ -214,14 +278,15 @@ def build_overlay(asset: str,
                   db_path: Path,
                   months_before: int = 0,
                   months_after: int = 72,
-                  step: int = 1) -> dict[str, Any]:
+                  step: int = 1,
+                  anchor_set: str | None = None) -> dict[str, Any]:
     """
     构建周期叠加数据。
 
     返回：
       {
         asset, indicator_id, name_cn, unit, y_axis_label,
-        anchor_name, x_axis_label,
+        anchor_set, anchor_name, x_axis_label, anchor_note,
         anchors: [{ id, date, label, note, block,
                     months_before_avail, months_after_avail, is_current,
                     points: [{ m, date, value }] }],
@@ -231,12 +296,14 @@ def build_overlay(asset: str,
         data_range: { start, end },
       }
     """
-    cfg = anchors_for(asset)
+    cfg = anchors_for(asset, anchor_set)
     series = _load_series(indicator_id, db_path)
     if not series:
         return {
             "asset": asset, "indicator_id": indicator_id,
+            "anchor_set": (anchor_set or CYCLE_ANCHORS[(asset or "btc").lower()]["default"]),
             "anchor_name": cfg["anchor_name"], "x_axis_label": cfg["x_axis_label"],
+            "anchor_note": cfg.get("note"),
             "anchors": [], "reference_lines": [], "windows": [],
             "data_range": None,
         }
@@ -328,8 +395,10 @@ def build_overlay(asset: str,
                  else (meta or {}).get("unit")),
         "y_axis_label": (None if indicator_id == PRICE_INDEX_ID
                          else (meta or {}).get("y_axis_label")),
+        "anchor_set": (anchor_set or CYCLE_ANCHORS[(asset or "btc").lower()]["default"]),
         "anchor_name": cfg["anchor_name"],
         "anchor_name_en": cfg["anchor_name_en"],
+        "anchor_note": cfg.get("note"),
         "x_axis_label": cfg["x_axis_label"],
         "months_before": months_before,
         "months_after": months_after,
