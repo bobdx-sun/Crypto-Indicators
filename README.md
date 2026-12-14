@@ -211,6 +211,119 @@ docker compose down
 
 ---
 
+## 部署到 Render（整站）
+
+整站 = 一个 Render Web Service，同时提供 API 与前端静态产物，两个 SQLite 库放在持久磁盘上。
+Render 直接用仓库里的 `Dockerfile` 构建镜像，不需要改构建流程。
+
+**为什么不走「前端 Vercel + 后端另找地方」**：`frontend/src/api.js` 用的是相对路径 `/api`，
+设计前提是 FastAPI 同源托管 API 与静态产物。Vercel 上只有静态前端，`/api/*` 全部 404，
+页面能打开但数据是空的。
+
+### 前置条件
+
+- Render 账号，**必须是付费计划** —— 持久磁盘不支持 Free 计划。
+- 计算规格：默认是 `0.5c-512mb`。ETL 重算 25 万行是 pandas 的内存峰值，**建议 `1c-2g`**；
+  想省预算的话，先在本地 Docker 里跑一次 `python backend/etl.py --recalc-only` 测峰值内存再决定。
+- 仓库已在 GitHub（当前是 public，Render 授权访问即可）。
+
+### 步骤 1：补三处代码（当前仓库还没有，需要先实现）
+
+**1a. `docker-entrypoint.sh`（新建）** —— 首次启动时初始化数据库。
+
+Render 的持久磁盘**在 build 与 pre-deploy 阶段都不可用**（那两步跑在独立计算节点上），
+所以初始化只能放在容器启动时：
+
+```sh
+#!/bin/sh
+set -e
+# 库文件不存在 = 首次部署，跑一次全量；已存在则跳过，避免每次重启都拉数据
+if [ ! -s "$BTC_DB_PATH" ] || [ ! -s "$ETH_DB_PATH" ]; then
+  echo "[entrypoint] 未发现数据库，执行首次全量 ETL"
+  python backend/etl.py --asset btc --mode auto
+  python backend/etl.py --asset eth --mode auto
+fi
+exec python backend/main.py
+```
+
+**1b. `Dockerfile`** —— 把脚本放进镜像并设为启动命令：
+
+```dockerfile
+COPY docker-entrypoint.sh ./
+RUN chmod +x docker-entrypoint.sh
+CMD ["./docker-entrypoint.sh"]
+```
+
+**1c. `backend/main.py`** —— 可选的每日 ETL 后台线程，用环境变量 `DAILY_ETL=1` 开启：
+
+```python
+# 每天 08:00（北京时间）跑一次 BTC + ETH 增量；失败只记日志，不影响服务
+```
+
+> 备选方案：Render Cron Job 无法挂载磁盘，但可以让它 `curl` 线上一个带 token 的内部端点
+> 来触发 ETL —— 调度更准，代价是多一个服务和一段鉴权代码。默认按上面的后台线程走。
+
+### 步骤 2：加 `render.yaml`（新建，仓库根目录）
+
+```yaml
+services:
+  - type: web
+    name: crypto-indicators
+    runtime: docker
+    plan: 1c-2g
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+
+    disk:
+      name: indicators-data
+      mountPath: /app/data      # 与 Dockerfile 的 VOLUME / ENV 默认路径一致，无需改路径
+      sizeGB: 2                 # 当前两库合计约 71 MB
+
+    envVars:
+      - key: BTC_DB_PATH
+        value: /app/data/btc_indicators.db
+      - key: ETH_DB_PATH
+        value: /app/data/eth_indicators.db
+      - key: BTC_FRONTEND_DIST
+        value: /app/frontend/dist
+      - key: DAILY_ETL
+        value: "1"
+```
+
+`PORT` 由 Render 自动注入，`backend/main.py` 已经读取它，不要在 `envVars` 里覆盖。
+
+### 步骤 3：创建 Blueprint
+
+Render Dashboard → **New +** → **Blueprint** → 选 `bobdx-sun/Crypto-Indicators` → **Apply**。
+Render 会读取 `render.yaml`，创建服务并挂上磁盘，然后自动跑第一次部署。
+
+### 步骤 4：验证
+
+1. 首次部署会先跑全量 ETL（几分钟），在 Logs 里搜 `[entrypoint]` 确认两个资产都跑完。
+2. 打开 `https://crypto-indicators.onrender.com/api/health`，看 `latest_date` 是否为最近日期。
+3. 打开首页，确认 BTC / ETH 切换器都可用、图表有数据。
+
+### 步骤 5：调整 CI
+
+线上自己跑 ETL 之后，GitHub Actions 不应该再跑一遍（两边同时写没有意义）：
+
+- 删除 `Deploy to Vercel` 步骤与 `VERCEL_TOKEN` / `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` 三个 secret。
+- 删除 `Run ETL (BTC/ETH)` 与 `Verify data freshness`，保留前端构建作为冒烟测试。
+- 可加一步部署后检查：`curl -fsS https://<域名>/api/health`。
+
+### 注意事项（依据 Render 官方文档）
+
+| 事项 | 说明 |
+|---|---|
+| 磁盘归属 | 一块磁盘只能挂给一个服务实例；**不能扩缩容**，也**不能零停机部署**（切换实例时有几秒不可用） |
+| Cron Job | 不能挂磁盘，所以定时 ETL 只能在 web 服务进程内跑，或由 Cron Job 去调线上接口 |
+| 快照 | 磁盘每天自动快照一次，保留 7 天，可整体回滚 |
+| 休眠 | Free 计划 15 分钟无请求会休眠，且不支持磁盘 —— 本方案不适用 |
+| 数据回补 | 增量 ETL 不会回补历史缺口（源端某天没发全就会长期残缺），上线后要盯 `/api/health` 的 `latest_date` |
+| 失败告警 | 线上 ETL 失败目前是静默的，可把 SMTP 告警留着，或用外部监控盯 `/api/health` |
+
+---
+
 ## 环境变量
 
 | 变量 | 默认值 | 说明 |
