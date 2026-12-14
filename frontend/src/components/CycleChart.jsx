@@ -12,7 +12,8 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import * as echarts from 'echarts'
-import { formatAxis, formatTooltip } from '../format'
+import { formatAxis } from '../format'
+import { renderTooltipHtml } from '../cycleTooltip'
 
 // 沿用原图的绿 / 蓝 / 红，第四个周期用琥珀色
 const CYCLE_COLORS = ['#22c55e', '#5b8def', '#ef4444', '#f59e0b', '#a78bfa', '#14b8a6']
@@ -118,23 +119,19 @@ export default function CycleChart({
         axisPointer: { type: 'cross', crossStyle: { color: '#64748b' } },
         formatter: (params) => {
           if (!params || !params.length) return ''
+          // 只取一个 m 作为基准：trigger:'axis' 下每条线各自吸附到自己的最近点，
+          // 直接用各自的 value[0] 会让各行日期对不上同一个 x。
           const m = params[0].value?.[0]
-          const head = m === undefined
-            ? ''
-            : `<div style="font-weight:600;margin-bottom:4px">${xLabel}：${m > 0 ? '+' : ''}${Number(m).toFixed(1)}</div>`
-          const lines = [head]
-          for (const p of params) {
-            const val = Array.isArray(p.value) ? p.value[1] : p.value
-            if (val === null || val === undefined) continue
-            const d = p.data?.date
-            lines.push(
-              `<div style="display:flex;justify-content:space-between;gap:16px">
-                 <span>${p.marker}${p.seriesName}${d ? ` <span style="color:#64748b">${d}</span>` : ''}</span>
-                 <span style="font-variant-numeric:tabular-nums">${formatTooltip(val, unit)}</span>
-               </div>`
-            )
-          }
-          return lines.join('')
+          if (m === undefined || m === null) return ''
+          return renderTooltipHtml({
+            anchors,
+            m,
+            xLabel,
+            valueName: overlay?.name_cn,
+            unit,
+            dataEnd: overlay?.data_range?.end || null,
+            colors: CYCLE_COLORS,
+          })
         },
       },
       legend: {
