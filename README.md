@@ -223,8 +223,20 @@ Render 直接用仓库里的 `Dockerfile` 构建镜像，不需要改构建流�
 ### 前置条件
 
 - Render 账号，**必须是付费计划** —— 持久磁盘不支持 Free 计划。
-- 计算规格：默认是 `0.5c-512mb`。ETL 重算 25 万行是 pandas 的内存峰值，**建议 `1c-2g`**；
-  想省预算的话，先在本地 Docker 里跑一次 `python backend/etl.py --recalc-only` 测峰值内存再决定。
+- 计算规格：**默认的 `0.5c-512mb` 就够**。2026-12-14 在本地实测（Python 3.11 / Windows，
+  用 `GetProcessMemoryInfo` 读峰值工作集）：
+
+  | 场景 | 峰值工作集 | 用时 |
+  |---|---|---|
+  | uvicorn 常驻（已服务过请求） | 110 MB | — |
+  | BTC 重算（25.3 万行） | 117 MB | 12.7s |
+  | ETH 重算（17.1 万行） | 104 MB | 10.5s |
+  | BTC 增量（拉取 + 重算） | 118 MB | 14.1s |
+  | ETH 增量（拉取 + 重算） | 104 MB | 17.9s |
+
+  线上若把每日 ETL 放在 web 进程里跑，两者峰值叠加约 230 MB，512 MB 仍有 2 倍余量。
+  注意：**首次全量拉取没有测到**（本地增量时源端已无新数据，拉取 0 行），
+  10000 行 JSON 分页解析会额外占一些内存，但量级不大；真出问题再升到 `1c-2g`。
 - 仓库已在 GitHub（当前是 public，Render 授权访问即可）。
 
 ### 步骤 1：补三处代码（当前仓库还没有，需要先实现）
@@ -270,7 +282,7 @@ services:
   - type: web
     name: crypto-indicators
     runtime: docker
-    plan: 1c-2g
+    plan: 0.5c-512mb         # 实测峰值约 230 MB（含 ETL 叠加），512 MB 足够
     healthCheckPath: /api/health
     autoDeployTrigger: commit
 
@@ -302,6 +314,10 @@ Render 会读取 `render.yaml`，创建服务并挂上磁盘，然后自动跑�
 1. 首次部署会先跑全量 ETL（几分钟），在 Logs 里搜 `[entrypoint]` 确认两个资产都跑完。
 2. 打开 `https://crypto-indicators.onrender.com/api/health`，看 `latest_date` 是否为最近日期。
 3. 打开首页，确认 BTC / ETH 切换器都可用、图表有数据。
+
+> **首次部署期间健康检查会失败**：entrypoint 是先跑完 ETL 再启动 uvicorn，
+> 这几分钟里端口没有监听，`healthCheckPath` 必然探不到。只要 Render 的启动超时放得下
+> 就行；若发现部署被判失败，把 ETL 改成后台线程执行（web 先起、ETL 后跑）即可。
 
 ### 步骤 5：调整 CI
 
