@@ -34,6 +34,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
+    # secrets 上下文不能出现在 step 的 if: 里（会报 Unrecognized named-value: 'secrets'），
+    # 但可以在 job 级 env 里用。所以统一提到这里，step 用 env.X 判断是否跳过。
+    # 未配置的 secret 求值为空字符串，对应步骤自动跳过。
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      SMTP_HOST: ${{ secrets.SMTP_HOST }}
+      SMTP_PORT: ${{ secrets.SMTP_PORT }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASS: ${{ secrets.SMTP_PASS }}
+      ALERT_TO: ${{ secrets.ALERT_TO }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -106,27 +119,23 @@ jobs:
           npm run build
 
       - name: Deploy to Vercel
-        if: ${{ secrets.VERCEL_TOKEN != '' }}
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        if: ${{ env.VERCEL_TOKEN != '' }}
         run: |
           npx vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
           npx vercel build --prod --token="$VERCEL_TOKEN"
           npx vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
 
       - name: Email alert on failure
-        if: failure() && env.SMTP_HOST != ''
+        if: ${{ failure() && env.SMTP_HOST != '' && env.ALERT_TO != '' }}
         uses: dawidd6/action-send-mail@v3
         with:
-          server_address: ${{ secrets.SMTP_HOST }}
-          server_port: ${{ secrets.SMTP_PORT }}
-          username: ${{ secrets.SMTP_USER }}
-          password: ${{ secrets.SMTP_PASS }}
+          server_address: ${{ env.SMTP_HOST }}
+          server_port: ${{ env.SMTP_PORT }}
+          username: ${{ env.SMTP_USER }}
+          password: ${{ env.SMTP_PASS }}
           subject: '⚠️ BTC 链上指标数据更新失败'
-          to: ${{ secrets.ALERT_TO }}
-          from: ${{ secrets.SMTP_USER }}
+          to: ${{ env.ALERT_TO }}
+          from: ${{ env.SMTP_USER }}
           body: |
             每日数据更新任务失败。
             仓库：${{ github.repository }}
