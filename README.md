@@ -11,7 +11,7 @@
 
 - **双资产支持**：导航栏一键切换 BTC / ETH，可直接分享 `?asset=eth` 链接
 - **各 42 个派生指标**，分 6 个层级：价格/时间衍生、供应/市值、实现市值族、矿工（ETH 为验证者/费用）族、交易所流、网络活动
-- **18 个原子指标**，每日自动增量更新（容器内 updater 每 24 小时，或 GitHub Actions 北京时间 08:00）
+- **18 个原子指标**，每日自动增量更新（容器内 updater 每 24 小时，或 GitHub Actions 北京时间 09:30）
 - **周期叠加（「三线合一」）**：把同一指标按「距锚点事件的月数」重新对齐后叠加，检验历史是否重复。BTC 锚点为 4 次减半；ETH 提供「自身发行骤降」与「借用 BTC 减半时钟」两套锚点。入口为首页按钮或 `#cycle`
 - **图表能力**：时间轴缩放平移、Y 轴对数/线性切换、多指标叠加（价格 + 实现价格等）、历史信号触发位置自动标注
 - **抄底 / 逃顶得分**（各 0–4 分）与条件明细
@@ -222,7 +222,7 @@ docker compose down
 | 谁能看到 | 只有你 | 任何人 |
 | 后端 | FastAPI 实时算 | 没有，响应是预先导出的 JSON |
 | 参数 | 任意 | 只能是导出时算好的组合 |
-| 数据更新 | Windows 定时任务 | GitHub Actions 每天 08:00 |
+| 数据更新 | Windows 定时任务每天 09:30 | GitHub Actions 每天 09:30 |
 | 花费 | 0 | 0（公开仓库的 Pages 免费） |
 
 ### 方式一：本机自动更新（Windows 定时任务）
@@ -234,7 +234,7 @@ docker compose down
 $bat      = 'C:\Users\bobdx\Desktop\crypto_indicator_website\local_daily_update.bat'
 $workdir  = 'C:\Users\bobdx\Desktop\crypto_indicator_website'
 $action   = New-ScheduledTaskAction -Execute $bat -WorkingDirectory $workdir
-$trigger  = New-ScheduledTaskTrigger -Daily -At '09:00'
+$trigger  = New-ScheduledTaskTrigger -Daily -At '09:30'
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $user     = "$env:USERDOMAIN\$env:USERNAME"
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
@@ -244,7 +244,7 @@ Register-ScheduledTask -TaskName 'CryptoIndicatorsDailyETL' -Action $action -Tri
 几点说明：
 
 - 用 **Interactive** 登录类型，不需要存密码；代价是只有你登录着系统时才会跑。
-  `StartWhenAvailable` 保证错过了时间点（比如 09:00 电脑关着）会在下次开机后补跑。
+  `StartWhenAvailable` 保证错过了时间点（比如 09:30 电脑关着）会在下次开机后补跑。
 - SQLite 开的是 WAL 模式 + 30 秒 busy timeout，**ETL 跑的时候服务照常可用**，不会锁死。
 - 批处理是纯 ASCII + CRLF：cmd.exe 按 OEM 码页解析 `.bat`，非 ASCII 字节会乱码；
   日志用 `chcp 65001` + `PYTHONIOENCODING=utf-8` 保证是 UTF-8。
@@ -256,7 +256,7 @@ Pages 上只有静态文件，没有后端。所以所有接口响应在构建�
 `frontend/public/api/`，前端以 `VITE_STATIC=1` 构建后直接读这些文件。
 
 **启用**（一次性）：仓库 Settings → Pages → Build and deployment → Source 选 **GitHub Actions**。
-之后每天 08:00（北京时间）以及手动触发时，`.github/workflows/daily_update.yml` 会：
+之后每天 09:30（北京时间）以及手动触发时，`.github/workflows/daily_update.yml` 会：
 
 1. 跑 BTC / ETH 增量 ETL（命中 `indicators-db-*` 缓存，不会全量重拉）
 2. 校验数据新鲜度，滞后 ≥3 天即失败并触发邮件告警
@@ -406,7 +406,7 @@ git remote add origin https://github.com/<你的用户名>/<仓库名>.git
 git push -u origin main
 ```
 
-推送后，`.github/workflows/daily_update.yml` 会在每天北京时间 08:00 自动执行数据更新。
+推送后，`.github/workflows/daily_update.yml` 会在每天北京时间 09:30 自动执行数据更新。
 数据库通过 Actions Cache 持久化（`data/` 已在 `.gitignore` 中，不会入库）。
 
 **可选 Secrets**（不配置则对应步骤自动跳过）：

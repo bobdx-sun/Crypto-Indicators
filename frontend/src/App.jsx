@@ -202,7 +202,7 @@ export default function App() {
               周期叠加（三线合一）
             </button>
             <div className="hero-note">
-              数据每日北京时间 08:00 自动更新（GitHub Actions）
+              数据每日北京时间 09:30 自动更新（GitHub Actions）
             </div>
           </section>
 
