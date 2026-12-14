@@ -5,22 +5,37 @@
 数据落两个 SQLite（`data/{asset}_indicators.db`），数据源 Coin Metrics 社区版（匿名，无需 key）。
 每个资产独立库文件（不在表里加 asset 列），42 个派生指标。
 
-## 部署架构（2026-12-14 决定）
-整站部署到 **Render**：一个 Web Service（Docker 运行时，用仓库现有 `Dockerfile`）+ 持久磁盘。
-**放弃「前端 Vercel + 后端另处」** —— `frontend/src/api.js` 用相对路径 `/api`，依赖 FastAPI 同源托管，
-Vercel 静态部署下 `/api/*` 全部 404。完整步骤见 README「部署到 Render（整站）」。
+## 部署架构（2026-12-14 决定，用户明确「不想花钱」）
+零成本双轨，两套数据互不同步：
 
-待实现（截至 2026-12-14 尚未动手）：
-1. `docker-entrypoint.sh` —— 首次启动若库不存在先跑全量 ETL（Render 磁盘在 build / pre-deploy 阶段不可用）
-2. `Dockerfile` —— COPY entrypoint 并设为 CMD
-3. `backend/main.py` —— 每日 ETL 后台线程，`DAILY_ETL=1` 开启
-4. CI —— 删掉 Vercel 部署步骤与 3 个 secret；ETL 改由线上跑，CI 只保留构建冒烟
+1. **本机**：FastAPI 实时模式，参数随便调。数据由 Windows 计划任务 `CryptoIndicatorsDailyETL`
+   每天 09:00 跑 `local_daily_update.bat` 更新（Interactive 登录类型，不存密码；`StartWhenAvailable` 补跑）。
+2. **线上 GitHub Pages**（公开仓库免费）：没有后端，`backend/export_static.py` 在构建期把所有接口响应
+   导出成 JSON 写进 `frontend/public/api/`（gitignore），前端以 `VITE_STATIC=1` 构建后直接读文件。
+   CI 每天 08:00 跑 ETL → 导出 → 构建 → 发布。
+
+**Render 方案已作废**（需要付费计划；持久磁盘不支持 Free）。相关代码曾提交在 `428d4db`，
+已撤回，备份分支 `backup/render-plan` 保留。README 里的 Render 章节已替换为「部署（零成本）」。
+
+### 静态模式的硬约束（改前端参数时两边要同步）
+- 导出脚本直接调用 `main.py` 的端点函数，静态数据与实时 API 逐字节一致（已实测比对）。
+- 导出时固定的参数在 `backend/export_static.py` 顶部常量：MONTHS_BEFORE=(0,18)、MONTHS_AFTER=(36,48,72)、
+  STEP=3、N_PERM_FALSIFY=500、N_PERM_PRICE=1000、N_SURR_PRICE=300。改前端发出的参数必须同步改这里，否则 404。
+- 指标时序导出全量日线，`start_date`/`end_date`/`limit` 由前端过滤；`/indicators` 的 `layer` 也由前端过滤。
+- overlays 每个资产只导一份候选序列（否则 42 份 × 1.4 MB），按指标名剔除由前端做。
+- `frequency=weekly/monthly` 静态模式不支持（前端目前没用到）。
+- 导出规模：369 个文件 / 53.3 MB / 约 2.5 分钟。普通构建不带 `public/api`（`vite.config.js` 里
+  `publicDir` 只在静态构建时启用），本地 `dist` 保持 1.3 MB。
 
 ## CI（.github/workflows/daily_update.yml）
-- 定时每天北京时间 08:00 + workflow_dispatch（mode: auto/full/incr）。
+- 定时每天北京时间 08:00 + workflow_dispatch（mode: auto/full/incr，skip_stats 布尔）。
 - **secrets 上下文不能出现在 step 的 `if:` 里**（会报 Unrecognized named-value），要提到 job 级 `env` 再用 `env.X` 判断。
 - run 默认是 `bash -e` 无 pipefail，`python ... | tee log` 会吞掉失败，ETL 步骤必须 `set -o pipefail`。
-- action 已全部升到 node24 版本（checkout v7 / setup-python v7 / cache v6 / upload-artifact v7 / setup-node v7 / action-send-mail v24）。
+- action 已全部升到 node24 版本（checkout v7 / setup-python v7 / cache v6 / upload-artifact v7 /
+  setup-node v7 / action-send-mail v24 / configure-pages v6 / upload-pages-artifact v5 / deploy-pages v5）。
+- Pages 部署需要 `permissions: pages: write` + `id-token: write`，且仓库 Settings → Pages → Source 要选 GitHub Actions。
+- `VITE_BASE` 取自 `configure-pages` 的 `base_path` 输出（项目站点是 `/<仓库名>`，自定义域名是空串），末尾补 `/`。
+- Git Bash 下测静态构建要加 `MSYS_NO_PATHCONV=1`，否则 `/Crypto-Indicators/` 被 MSYS 转成 Windows 路径。
 
 ## 已知数据坑
 增量 ETL 从 `MAX(date)` 起算，**不会回补历史缺口**：源端某天只发了部分指标，那天会长期残缺，

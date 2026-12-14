@@ -111,11 +111,12 @@ crypto_indicator_website/
 │   ├── indicators_calc.py   # 派生指标计算 + 信号判定 + 得分规则（按资产选择指标集）
 │   ├── cycle_overlay.py     # 周期叠加：锚点事件定义、按月数对齐、关键窗口极值校验
 │   ├── cycle_stats.py       # 周期规律统计检验：有效样本量 / 扫描+置换 / 错位对照 / 样本外 / 价格安慰剂与谱检验
+│   ├── export_static.py     # 把全部接口响应导出成静态 JSON（GitHub Pages 用）
 │   ├── etl.py               # 数据拉取与计算（ETL 管道）
 │   └── main.py              # FastAPI 服务 + 前端静态托管
 ├── frontend/                # React + Vite + ECharts 前端项目
 │   ├── src/
-│   │   ├── api.js           # API 封装
+│   │   ├── api.js           # API 封装（实时模式请求后端 / 静态模式读 JSON）
 │   │   ├── i18n.js          # 国际化扩展点（当前 zh-CN）
 │   │   ├── format.js        # 数值格式化
 │   │   ├── App.jsx          # 主框架
@@ -124,8 +125,9 @@ crypto_indicator_website/
 │   ├── vite.config.js
 │   └── package.json
 ├── data/                    # SQLite 数据库（自动生成，不入库）
-├── .github/workflows/daily_update.yml   # 每日更新自动化
-├── update_data.sh           # 数据更新便捷入口
+├── .github/workflows/daily_update.yml   # 每日更新 + 发布 GitHub Pages
+├── update_data.sh           # 数据更新便捷入口（Linux / macOS）
+├── local_daily_update.bat   # 本机每日 ETL（Windows，可挂计划任务）
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
@@ -211,132 +213,96 @@ docker compose down
 
 ---
 
-## 部署到 Render（整站）
+## 部署（零成本）
 
-整站 = 一个 Render Web Service，同时提供 API 与前端静态产物，两个 SQLite 库放在持久磁盘上。
-Render 直接用仓库里的 `Dockerfile` 构建镜像，不需要改构建流程。
+两种方式互不冲突，可以同时开着：**本机**保留完整功能（参数随便调），**线上**给手机和外人看。
 
-**为什么不走「前端 Vercel + 后端另找地方」**：`frontend/src/api.js` 用的是相对路径 `/api`，
-设计前提是 FastAPI 同源托管 API 与静态产物。Vercel 上只有静态前端，`/api/*` 全部 404，
-页面能打开但数据是空的。
+| | 本机 | GitHub Pages |
+|---|---|---|
+| 谁能看到 | 只有你 | 任何人 |
+| 后端 | FastAPI 实时算 | 没有，响应是预先导出的 JSON |
+| 参数 | 任意 | 只能是导出时算好的组合 |
+| 数据更新 | Windows 定时任务 | GitHub Actions 每天 08:00 |
+| 花费 | 0 | 0（公开仓库的 Pages 免费） |
 
-### 前置条件
+### 方式一：本机自动更新（Windows 定时任务）
 
-- Render 账号，**必须是付费计划** —— 持久磁盘不支持 Free 计划。
-- 计算规格：**默认的 `0.5c-512mb` 就够**。2026-12-14 在本地实测（Python 3.11 / Windows，
-  用 `GetProcessMemoryInfo` 读峰值工作集）：
+`local_daily_update.bat` 依次跑 BTC / ETH 的增量 ETL，日志写到 `logs/local_etl.log`（已 gitignore）。
+可以手动双击运行，也可以交给计划任务：
 
-  | 场景 | 峰值工作集 | 用时 |
-  |---|---|---|
-  | uvicorn 常驻（已服务过请求） | 110 MB | — |
-  | BTC 重算（25.3 万行） | 117 MB | 12.7s |
-  | ETH 重算（17.1 万行） | 104 MB | 10.5s |
-  | BTC 增量（拉取 + 重算） | 118 MB | 14.1s |
-  | ETH 增量（拉取 + 重算） | 104 MB | 17.9s |
-
-  线上若把每日 ETL 放在 web 进程里跑，两者峰值叠加约 230 MB，512 MB 仍有 2 倍余量。
-  注意：**首次全量拉取没有测到**（本地增量时源端已无新数据，拉取 0 行），
-  10000 行 JSON 分页解析会额外占一些内存，但量级不大；真出问题再升到 `1c-2g`。
-- 仓库已在 GitHub（当前是 public，Render 授权访问即可）。
-
-### 步骤 1：补三处代码（当前仓库还没有，需要先实现）
-
-**1a. `docker-entrypoint.sh`（新建）** —— 首次启动时初始化数据库。
-
-Render 的持久磁盘**在 build 与 pre-deploy 阶段都不可用**（那两步跑在独立计算节点上），
-所以初始化只能放在容器启动时：
-
-```sh
-#!/bin/sh
-set -e
-# 库文件不存在 = 首次部署，跑一次全量；已存在则跳过，避免每次重启都拉数据
-if [ ! -s "$BTC_DB_PATH" ] || [ ! -s "$ETH_DB_PATH" ]; then
-  echo "[entrypoint] 未发现数据库，执行首次全量 ETL"
-  python backend/etl.py --asset btc --mode auto
-  python backend/etl.py --asset eth --mode auto
-fi
-exec python backend/main.py
+```powershell
+$bat      = 'C:\Users\bobdx\Desktop\crypto_indicator_website\local_daily_update.bat'
+$workdir  = 'C:\Users\bobdx\Desktop\crypto_indicator_website'
+$action   = New-ScheduledTaskAction -Execute $bat -WorkingDirectory $workdir
+$trigger  = New-ScheduledTaskTrigger -Daily -At '09:00'
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$user     = "$env:USERDOMAIN\$env:USERNAME"
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+Register-ScheduledTask -TaskName 'CryptoIndicatorsDailyETL' -Action $action -Trigger $trigger -Settings $settings -Principal $principal
 ```
 
-**1b. `Dockerfile`** —— 把脚本放进镜像并设为启动命令：
+几点说明：
 
-```dockerfile
-COPY docker-entrypoint.sh ./
-RUN chmod +x docker-entrypoint.sh
-CMD ["./docker-entrypoint.sh"]
+- 用 **Interactive** 登录类型，不需要存密码；代价是只有你登录着系统时才会跑。
+  `StartWhenAvailable` 保证错过了时间点（比如 09:00 电脑关着）会在下次开机后补跑。
+- SQLite 开的是 WAL 模式 + 30 秒 busy timeout，**ETL 跑的时候服务照常可用**，不会锁死。
+- 批处理是纯 ASCII + CRLF：cmd.exe 按 OEM 码页解析 `.bat`，非 ASCII 字节会乱码；
+  日志用 `chcp 65001` + `PYTHONIOENCODING=utf-8` 保证是 UTF-8。
+- 解释器按 `PYTHON_EXE` → 已知的 Python 3.11 → `python` 顺序挑。
+
+### 方式二：GitHub Pages 静态站
+
+Pages 上只有静态文件，没有后端。所以所有接口响应在构建期预先算好、写进
+`frontend/public/api/`，前端以 `VITE_STATIC=1` 构建后直接读这些文件。
+
+**启用**（一次性）：仓库 Settings → Pages → Build and deployment → Source 选 **GitHub Actions**。
+之后每天 08:00（北京时间）以及手动触发时，`.github/workflows/daily_update.yml` 会：
+
+1. 跑 BTC / ETH 增量 ETL（命中 `indicators-db-*` 缓存，不会全量重拉）
+2. 校验数据新鲜度，滞后 ≥3 天即失败并触发邮件告警
+3. `python backend/export_static.py` 导出全部接口响应（约 2.5 分钟 / 53 MB / 369 个文件）
+4. 以 `VITE_STATIC=1`、`VITE_BASE=/<仓库名>/` 构建前端
+5. 发布到 Pages
+
+**导出脚本**（`backend/export_static.py`）直接调用 `main.py` 里的端点函数，不重新实现一遍，
+所以静态数据与实时 API 逐字节一致（已实测比对：指标时序、overlays、层级过滤、周期叠加、
+证伪面板、etl-runs 全部一致）。
+
+**参数组合是固定的** —— 静态文件只能覆盖导出时算过的组合，改前端参数时两边要同步：
+
+| 接口 | 导出时固定的取值 | 位置 |
+|---|---|---|
+| `/indicators/{id}/data` | 全量日线；`start_date` / `end_date` / `limit` 由前端过滤 | `api.js` |
+| `/indicators` | 全量；`layer` 由前端过滤 | `api.js` |
+| `/overlays/{id}` | 每个资产只导一份候选序列（约 1 MB），按指标名剔除由前端做 | `api.js` |
+| `/cycle-overlay` | 指标 5 个 × 锚点集 × `months_before` ∈ {0, 18} × `months_after` ∈ {36, 48, 72}，`step=3` | `export_static.py` |
+| `/cycle-falsify` | 同上，`n_perm=500`、`widths` 缺省 | `export_static.py` |
+| `/price-cycle-test` | 每个锚点集一份，`n_perm=1000`、`n_surr=300` | `export_static.py` |
+| `/etl-runs` | `limit=14` | `export_static.py` |
+
+`frequency=weekly/monthly` 静态模式不支持（前端目前也没用到）。
+
+**本地验证静态构建**：
+
+```bash
+python backend/export_static.py                 # 导出到 frontend/public/api（已 gitignore）
+cd frontend
+VITE_STATIC=1 VITE_BASE=/Crypto-Indicators/ npm run build
+npx vite preview                                # 或用任意静态服务器
 ```
 
-**1c. `backend/main.py`** —— 可选的每日 ETL 后台线程，用环境变量 `DAILY_ETL=1` 开启：
+> Git Bash 下要加 `MSYS_NO_PATHCONV=1`，否则 `/Crypto-Indicators/` 会被 MSYS 当成路径转换掉。
 
-```python
-# 每天 08:00（北京时间）跑一次 BTC + ETH 增量；失败只记日志，不影响服务
-```
+普通构建（`npm run build`）不会带上 `public/api`：`vite.config.js` 里 `publicDir` 只在静态构建时启用，
+所以本地 `dist` 仍是 1.3 MB。
 
-> 备选方案：Render Cron Job 无法挂载磁盘，但可以让它 `curl` 线上一个带 token 的内部端点
-> 来触发 ETL —— 调度更准，代价是多一个服务和一段鉴权代码。默认按上面的后台线程走。
+### 已知限制
 
-### 步骤 2：加 `render.yaml`（新建，仓库根目录）
-
-```yaml
-services:
-  - type: web
-    name: crypto-indicators
-    runtime: docker
-    plan: 0.5c-512mb         # 实测峰值约 230 MB（含 ETL 叠加），512 MB 足够
-    healthCheckPath: /api/health
-    autoDeployTrigger: commit
-
-    disk:
-      name: indicators-data
-      mountPath: /app/data      # 与 Dockerfile 的 VOLUME / ENV 默认路径一致，无需改路径
-      sizeGB: 2                 # 当前两库合计约 71 MB
-
-    envVars:
-      - key: BTC_DB_PATH
-        value: /app/data/btc_indicators.db
-      - key: ETH_DB_PATH
-        value: /app/data/eth_indicators.db
-      - key: BTC_FRONTEND_DIST
-        value: /app/frontend/dist
-      - key: DAILY_ETL
-        value: "1"
-```
-
-`PORT` 由 Render 自动注入，`backend/main.py` 已经读取它，不要在 `envVars` 里覆盖。
-
-### 步骤 3：创建 Blueprint
-
-Render Dashboard → **New +** → **Blueprint** → 选 `bobdx-sun/Crypto-Indicators` → **Apply**。
-Render 会读取 `render.yaml`，创建服务并挂上磁盘，然后自动跑第一次部署。
-
-### 步骤 4：验证
-
-1. 首次部署会先跑全量 ETL（几分钟），在 Logs 里搜 `[entrypoint]` 确认两个资产都跑完。
-2. 打开 `https://crypto-indicators.onrender.com/api/health`，看 `latest_date` 是否为最近日期。
-3. 打开首页，确认 BTC / ETH 切换器都可用、图表有数据。
-
-> **首次部署期间健康检查会失败**：entrypoint 是先跑完 ETL 再启动 uvicorn，
-> 这几分钟里端口没有监听，`healthCheckPath` 必然探不到。只要 Render 的启动超时放得下
-> 就行；若发现部署被判失败，把 ETL 改成后台线程执行（web 先起、ETL 后跑）即可。
-
-### 步骤 5：调整 CI
-
-线上自己跑 ETL 之后，GitHub Actions 不应该再跑一遍（两边同时写没有意义）：
-
-- 删除 `Deploy to Vercel` 步骤与 `VERCEL_TOKEN` / `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` 三个 secret。
-- 删除 `Run ETL (BTC/ETH)` 与 `Verify data freshness`，保留前端构建作为冒烟测试。
-- 可加一步部署后检查：`curl -fsS https://<域名>/api/health`。
-
-### 注意事项（依据 Render 官方文档）
-
-| 事项 | 说明 |
-|---|---|
-| 磁盘归属 | 一块磁盘只能挂给一个服务实例；**不能扩缩容**，也**不能零停机部署**（切换实例时有几秒不可用） |
-| Cron Job | 不能挂磁盘，所以定时 ETL 只能在 web 服务进程内跑，或由 Cron Job 去调线上接口 |
-| 快照 | 磁盘每天自动快照一次，保留 7 天，可整体回滚 |
-| 休眠 | Free 计划 15 分钟无请求会休眠，且不支持磁盘 —— 本方案不适用 |
-| 数据回补 | 增量 ETL 不会回补历史缺口（源端某天没发全就会长期残缺），上线后要盯 `/api/health` 的 `latest_date` |
-| 失败告警 | 线上 ETL 失败目前是静默的，可把 SMTP 告警留着，或用外部监控盯 `/api/health` |
+- **数据是公开的**。Pages 站点和导出的 JSON 谁都能下载。数据源本身是 Coin Metrics 社区版（公开），
+  没有密钥泄露风险，但如果不想公开站点，就别用这条路。
+- **两份数据不同步**。线上那份由 Actions 每天更新，本机那份由定时任务更新，互不相干。
+- **增量 ETL 不回补历史缺口**。源端某天没发全，那天会长期残缺且没人发现；
+  workflow 里的新鲜度校验只能发现「整体滞后」，发现不了「中间缺一天」。
 
 ---
 
@@ -350,6 +316,9 @@ Render 会读取 `render.yaml`，创建服务并挂上磁盘，然后自动跑�
 | `BTC_FRONTEND_DIST` | `frontend/dist` | 前端构建产物目录 |
 | `PORT` | `8000` | API 服务端口 |
 | `VITE_API_BASE` | `/api` | 前端请求的 API 前缀（构建时注入） |
+| `VITE_STATIC` | — | 设为 `1` 时前端走静态 JSON，不请求后端（GitHub Pages 构建用） |
+| `VITE_BASE` | `/` | vite 的 `base`，Pages 项目站点填 `/<仓库名>/`（构建时注入） |
+| `PYTHON_EXE` | — | `local_daily_update.bat` 优先使用的 Python 解释器路径 |
 
 无需任何 API Key —— Coin Metrics 社区版可匿名访问。
 

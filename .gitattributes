@@ -1,0 +1,15 @@
+# .gitattributes — 固定换行符
+#
+# Windows 的 core.autocrlf=true 会把 LF 检出成 CRLF，而容器与脚本文件一旦带上 \r，
+# shebang 就会失效（`/bin/sh\r: bad interpreter`），本地 docker build 直接失败。
+# 这里强制这几类文件在工作区与仓库里都用 LF。
+
+*.sh            text eol=lf
+Dockerfile      text eol=lf
+.dockerignore   text eol=lf
+
+# workflow 里的 run 脚本含 heredoc（<<'PY'），CRLF 会让终止符匹配不上
+.github/workflows/*.yml text eol=lf
+
+# 批处理相反：cmd.exe 按 CRLF 解析，LF-only 在部分块结构上会出错
+*.bat           text eol=crlf

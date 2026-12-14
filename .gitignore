@@ -17,6 +17,9 @@ frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 
+# 静态站导出产物（由 backend/export_static.py 生成，约 50 MB）
+frontend/public/api/
+
 # 日志
 *.log
 etl_*.log

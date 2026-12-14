@@ -1,11 +1,15 @@
-# .github/workflows/daily_update.yml — 每日数据更新（规格书 §9 CI/CD）
+# .github/workflows/daily_update.yml — 每日数据更新 + 发布静态站（规格书 §9 CI/CD）
 #
 # 触发：每天北京时间 08:00（UTC 00:00），也可手动触发。
-# 流程：拉取增量数据（BTC + ETH）→ 校验新鲜度 → 构建前端 → （可选）部署 → 失败告警。
+# 流程：拉取增量数据（BTC + ETH）→ 校验新鲜度 → 导出静态 JSON → 构建前端 → 发布到 GitHub Pages
+#       → 失败告警。
 #
-# 需要的 Secrets（均为可选，缺省时对应步骤自动跳过）：
-#   VERCEL_TOKEN / VERCEL_ORG_ID / VERCEL_PROJECT_ID   部署到 Vercel
-#   SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / ALERT_TO   邮件告警
+# 站点形态：GitHub Pages 上只有静态文件，没有后端。所有接口响应由
+# backend/export_static.py 在构建期预先算好、写进 frontend/public/api/，
+# 前端以 VITE_STATIC=1 构建后直接读这些文件。
+#
+# 需要的 Secrets（均为可选，缺省时邮件告警步骤自动跳过）：
+#   SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / ALERT_TO
 
 name: Daily Data Update
 
@@ -21,6 +25,11 @@ on:
         default: 'auto'
         type: choice
         options: [auto, full, incr]
+      skip_stats:
+        description: '跳过两个统计检验的导出（快很多，但周期面板会缺数据）'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: daily-update
@@ -28,6 +37,8 @@ concurrency:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
 
 jobs:
   update:
@@ -38,9 +49,6 @@ jobs:
     # 但可以在 job 级 env 里用。所以统一提到这里，step 用 env.X 判断是否跳过。
     # 未配置的 secret 求值为空字符串，对应步骤自动跳过。
     env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       SMTP_HOST: ${{ secrets.SMTP_HOST }}
       SMTP_PORT: ${{ secrets.SMTP_PORT }}
       SMTP_USER: ${{ secrets.SMTP_USER }}
@@ -132,23 +140,54 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      # 静态站的「后端」：把每个接口响应算好写成 JSON。
+      # 统计检验（证伪面板 + 价格检验）占大头，约 4 分钟 / 7 MB。
+      - name: Export static API data
+        env:
+          BTC_DB_PATH: ${{ github.workspace }}/data/btc_indicators.db
+          ETH_DB_PATH: ${{ github.workspace }}/data/eth_indicators.db
+        run: |
+          set -o pipefail
+          if [ "${{ inputs.skip_stats }}" = "true" ]; then
+            python backend/export_static.py --skip-stats | tee export.log
+          else
+            python backend/export_static.py | tee export.log
+          fi
+          du -sh frontend/public/api
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v6
+
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
           node-version: '20'
 
-      - name: Build frontend
+      # VITE_BASE 来自 configure-pages：项目站点是 /<仓库名>/，自定义域名是空串。
+      # 末尾补一个 '/'，vite 的 base 与 api.js 的 STATIC_BASE 都依赖这个约定。
+      - name: Build frontend (static mode)
         working-directory: frontend
+        env:
+          VITE_STATIC: '1'
+          VITE_BASE: ${{ steps.pages.outputs.base_path }}/
         run: |
           npm install --no-audit --no-fund
           npm run build
+          echo "base=$VITE_BASE"
+          test -f dist/index.html
+          test -f dist/api/manifest.json
+          test -f dist/api/assets.json
+          ls dist/api
 
-      - name: Deploy to Vercel
-        if: ${{ env.VERCEL_TOKEN != '' }}
-        run: |
-          npx vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
-          npx vercel build --prod --token="$VERCEL_TOKEN"
-          npx vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: frontend/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
 
       - name: Email alert on failure
         if: ${{ failure() && env.SMTP_HOST != '' && env.ALERT_TO != '' }}
