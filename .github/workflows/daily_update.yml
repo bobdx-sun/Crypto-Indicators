@@ -49,10 +49,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
           cache: pip
@@ -61,7 +61,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Restore database cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: data
           key: indicators-db-${{ github.run_id }}
@@ -123,7 +123,7 @@ jobs:
 
       - name: Upload ETL log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: etl-log-${{ github.run_id }}
           path: |
@@ -133,7 +133,7 @@ jobs:
           retention-days: 30
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
 
@@ -152,7 +152,7 @@ jobs:
 
       - name: Email alert on failure
         if: ${{ failure() && env.SMTP_HOST != '' && env.ALERT_TO != '' }}
-        uses: dawidd6/action-send-mail@v3
+        uses: dawidd6/action-send-mail@v24
         with:
           server_address: ${{ env.SMTP_HOST }}
           server_port: ${{ env.SMTP_PORT }}
