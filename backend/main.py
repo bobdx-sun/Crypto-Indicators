@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import database as db                                        # noqa: E402
 import cycle_overlay as cyc                                  # noqa: E402
+import cycle_stats as cstat                                  # noqa: E402
 from indicators_calc import compute_scores                  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -435,6 +436,99 @@ def get_cycle_overlay(
 
     result["options"] = cyc.options_for(a, db_path)
     result["anchor_sets"] = cyc.anchor_sets_for(a)
+    result["disclaimer"] = DISCLAIMER_CARD
+    return result
+
+
+def _int_list(raw: str | None, default: tuple[int, ...],
+              lo: int, hi: int, name: str) -> tuple[int, ...]:
+    """解析 "30,60,90" 形式的整数列表，并限制取值范围。"""
+    if not raw:
+        return default
+    out: list[int] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            v = int(part)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"{name} 必须是整数列表：{raw!r}")
+        if not lo <= v <= hi:
+            raise HTTPException(status_code=400,
+                                detail=f"{name} 取值需在 {lo}–{hi} 之间：{v}")
+        out.append(v)
+    if not out:
+        return default
+    return tuple(dict.fromkeys(out))          # 去重且保持顺序
+
+
+@app.get("/api/cycle-falsify")
+def get_cycle_falsify(
+    indicator_id: str = Query("mvrv", description="要检验的指标 id，或 price_index"),
+    months_before: int = Query(0, ge=0, le=60),
+    months_after: int = Query(72, ge=6, le=180),
+    widths: str | None = Query(None, description="窗口宽度（天），逗号分隔，缺省 30,60,90,180,365"),
+    n_perm: int = Query(500, ge=50, le=2000, description="循环平移置换次数"),
+    anchor_set: str | None = Query(None, description="锚点集 id，缺省用该资产默认集"),
+    asset: str | None = Query(None, description="btc | eth，缺省 btc"),
+) -> dict:
+    """
+    证伪面板：对「周期叠加」里看到的相似性做统计检验。
+
+    返回每个窗口宽度下的：
+      - 有效样本量（按积分自相关时间折算）
+      - 窗口扫描曲线 + 循环平移零分布带 + 扫描最优值的 p 值
+      - 时间错位对照（±12 个月）
+      - 留一法样本外相关与方向一致率
+    目的是防止把噪声当成「预测成功概率」，本接口**不输出任何概率预测**。
+    """
+    a = _resolve_asset(asset)
+    db_path = db.db_path_for(a)
+    if not cyc.supports(a):
+        raise HTTPException(status_code=400, detail=f"资产 {a} 无周期锚点定义")
+    if indicator_id != cyc.PRICE_INDEX_ID:
+        meta = db.get_indicator_meta(indicator_id, db_path)
+        if not meta:
+            raise HTTPException(status_code=404, detail=f"指标不存在: {indicator_id}")
+
+    w = _int_list(widths, cstat.DEFAULT_WIDTHS, 7, 730, "widths")
+    try:
+        result = cstat.falsify_cached(a, indicator_id, db_path, anchor_set, w,
+                                      months_before, months_after, n_perm,
+                                      cstat.DEFAULT_SEED)
+    except KeyError as e:
+        raise HTTPException(status_code=400, detail=str(e).strip("'\""))
+    result["disclaimer"] = DISCLAIMER_CARD
+    return result
+
+
+@app.get("/api/price-cycle-test")
+def get_price_cycle_test(
+    horizons: str | None = Query(None, description="前瞻收益天数，逗号分隔，缺省 30,60,90,180"),
+    n_perm: int = Query(1000, ge=50, le=3000, description="锚点平移置换次数"),
+    n_surr: int = Query(300, ge=50, le=1000, description="谱检验的 AR(1) 替代序列条数"),
+    anchor_set: str | None = Query(None, description="锚点集 id，缺省用该资产默认集"),
+    asset: str | None = Query(None, description="btc | eth，缺省 btc"),
+) -> dict:
+    """
+    换用更长的日线价格做严格检验（BTC 自 2010-07 起，约 6000 个交易日）。
+
+      - 安慰剂锚点：按减半对齐是否优于「同样间隔的随机起点」
+      - 谱检验：去趋势后是否真有 ~4 年周期
+      - 相位 → 前瞻收益：减半后第 X 个月买入是否有可检出的收益优势
+    """
+    a = _resolve_asset(asset)
+    db_path = db.db_path_for(a)
+    if not cyc.supports(a):
+        raise HTTPException(status_code=400, detail=f"资产 {a} 无周期锚点定义")
+
+    h = _int_list(horizons, cstat.DEFAULT_HORIZONS, 7, 730, "horizons")
+    try:
+        result = cstat.price_test_cached(a, db_path, anchor_set, h, n_perm, n_surr,
+                                         cstat.DEFAULT_SEED)
+    except KeyError as e:
+        raise HTTPException(status_code=400, detail=str(e).strip("'\""))
     result["disclaimer"] = DISCLAIMER_CARD
     return result
 

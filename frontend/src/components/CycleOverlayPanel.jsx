@@ -12,6 +12,7 @@ import { api } from '../api'
 import { t } from '../i18n'
 import { formatWithUnit } from '../format'
 import CycleChart from './CycleChart'
+import CycleStatsPanel from './CycleStatsPanel'
 import { CardDisclaimer } from './Disclaimer'
 
 const RANGES = [
@@ -54,11 +55,10 @@ export default function CycleOverlayPanel({ asset = 'btc', disclaimer }) {
     setLoading(true)
     setError(null)
     try {
-      const after = RANGES.find((r) => r.id === range)?.after ?? 72
       const res = await api.getCycleOverlay({
         indicatorId,
         monthsBefore: showBefore ? 18 : 0,
-        monthsAfter: after,
+        monthsAfter: RANGES.find((r) => r.id === range)?.after ?? 72,
         step: 3,
         anchorSet,
       })
@@ -91,6 +91,7 @@ export default function CycleOverlayPanel({ asset = 'btc', disclaimer }) {
   const windows = overlay?.windows || []
   const anchorSets = overlay?.anchor_sets || []
   const currentAnchorSet = overlay?.anchor_set || null
+  const monthsAfter = RANGES.find((r) => r.id === range)?.after ?? 72
 
   return (
     <div className="cycle-panel">
@@ -326,6 +327,16 @@ export default function CycleOverlayPanel({ asset = 'btc', disclaimer }) {
           ))}
         </section>
       )}
+
+      {/* 统计检验：证伪面板 + 日线价格严格检验 */}
+      <CycleStatsPanel
+        asset={asset}
+        indicatorId={indicatorId}
+        anchorSet={anchorSet}
+        monthsBefore={showBefore ? 18 : 0}
+        monthsAfter={monthsAfter}
+        disclaimer={disclaimer}
+      />
     </div>
   )
 }

@@ -105,6 +105,43 @@ export const api = {
       step,
       ...(anchorSet ? { anchor_set: anchorSet } : {}),
     }),
+
+  /**
+   * 证伪面板：对周期叠加做统计检验（有效样本量 / 扫描 + 置换 / 错位对照 / 样本外）。
+   * 置换检验比较慢，首次请求可能要几秒。
+   */
+  getCycleFalsify: ({
+    indicatorId = 'mvrv',
+    monthsBefore = 0,
+    monthsAfter = 72,
+    widths = null,
+    nPerm = 500,
+    anchorSet = null,
+  } = {}) =>
+    request('/cycle-falsify', {
+      asset: currentAsset,
+      indicator_id: indicatorId,
+      months_before: monthsBefore,
+      months_after: monthsAfter,
+      n_perm: nPerm,
+      ...(widths ? { widths: widths.join(',') } : {}),
+      ...(anchorSet ? { anchor_set: anchorSet } : {}),
+    }),
+
+  /** 日线价格严格检验（安慰剂锚点 / 谱检验 / 相位→前瞻收益） */
+  getPriceCycleTest: ({
+    horizons = null,
+    nPerm = 1000,
+    nSurr = 300,
+    anchorSet = null,
+  } = {}) =>
+    request('/price-cycle-test', {
+      asset: currentAsset,
+      n_perm: nPerm,
+      n_surr: nSurr,
+      ...(horizons ? { horizons: horizons.join(',') } : {}),
+      ...(anchorSet ? { anchor_set: anchorSet } : {}),
+    }),
 }
 
 /** 最近 N 天的 ISO 日期字符串（用于首屏只加载 180 天，§7 性能） */

@@ -70,6 +70,36 @@ ETH 自身没有减半机制，三次发行骤降的降幅（-40% / -33% / -90%�
 
 ---
 
+## 周期规律统计检验（证伪面板 + 日线价格检验）
+
+叠加图看起来「很有规律」，但只有 4 个周期、3 个历史配对，而且日线指标高度自相关。
+这一块**不做任何预测**，只回答：看到的相似性是否超出了随机水平。页面在 `#cycle` 下方。
+
+**A. 证伪面板**（`GET /api/cycle-falsify`）—— 对当前叠加的指标：
+
+| 检验 | 做法 | 想看出什么 |
+|---|---|---|
+| 有效样本量 | 积分自相关时间 τ = 1 + 2Σρ_k，n_eff = 窗口天数 / τ | 30 天窗口里到底有几个独立观测 |
+| 扫描 + 循环平移置换 | 每条曲线各自循环平移随机长度（保留自身自相关、破坏跨周期对齐），**用同样的扫描流程**跑随机数据再取最优 | 挑出的「最佳窗口」随机数据能不能也挑出来 |
+| 时间错位对照 | 除第一个周期外整体错开 ±12 个月 | 错位后相关是否掉下来（注意：平滑序列错位必然掉，不能当证据） |
+| 留一法样本外 | 留出一个周期，用其余周期挑最佳窗口再看它是否复现（候选窗口只取被留出周期有数据的范围） | 历史规律能不能预测最新周期 |
+| 方向一致率 | 逐日变化方向的吻合比例 | 50% = 抛硬币 |
+
+**C. 日线价格严格检验**（`GET /api/price-cycle-test`）—— 换用更长的价格序列（BTC 自 2010-07 起约 6000 天）：
+
+1. **安慰剂锚点**：保持同样的间隔结构、只把整体起点随机挪动，看按减半对齐是否真的更整齐；
+2. **谱检验**：去趋势（减 730 日居中均线，两端各切掉 365 天）后看谱峰是否显著高于 AR(1) 红噪声；
+3. **相位 → 前瞻收益**：按「距锚点月数」分 6 个月一桶，看桶间收益极差是否超过「锚点整体平移」的零分布。
+
+> **两条方法底线**：① 零分布必须保留序列自身的自相关结构，否则会把「序列很平滑」误判成「周期很准」；
+> ② 扫描挑最优之后必须用**同样的扫描流程**去跑零分布，否则就是数据挖掘。
+> 所有随机过程用固定种子，同一参数下结果可复现；后端带 `lru_cache`，参数不变时不重算。
+
+> **刻意不输出「预测成功概率」**：4 个周期、3 个历史配对的样本量支撑不了这种数字，
+> 显示出来只会误导交易决策。
+
+---
+
 ## 目录结构
 
 ```
@@ -80,6 +110,7 @@ crypto_indicator_website/
 │   ├── indicators_eth.json  # ETH 42 个指标元数据配置
 │   ├── indicators_calc.py   # 派生指标计算 + 信号判定 + 得分规则（按资产选择指标集）
 │   ├── cycle_overlay.py     # 周期叠加：锚点事件定义、按月数对齐、关键窗口极值校验
+│   ├── cycle_stats.py       # 周期规律统计检验：有效样本量 / 扫描+置换 / 错位对照 / 样本外 / 价格安慰剂与谱检验
 │   ├── etl.py               # 数据拉取与计算（ETL 管道）
 │   └── main.py              # FastAPI 服务 + 前端静态托管
 ├── frontend/                # React + Vite + ECharts 前端项目
@@ -88,7 +119,7 @@ crypto_indicator_website/
 │   │   ├── i18n.js          # 国际化扩展点（当前 zh-CN）
 │   │   ├── format.js        # 数值格式化
 │   │   ├── App.jsx          # 主框架
-│   │   └── components/      # Navbar / Chart / IndicatorList / IndicatorDetail / CycleChart / CycleOverlayPanel / ...
+│   │   └── components/      # Navbar / Chart / IndicatorList / IndicatorDetail / CycleChart / CycleOverlayPanel / CycleStatsPanel / ...
 │   ├── index.html
 │   ├── vite.config.js
 │   └── package.json
@@ -210,6 +241,8 @@ docker compose down
 | `GET /api/top-score` | 逃顶得分（0–4） |
 | `GET /api/overlays/{id}` | 可叠加的对比序列（价格 / 实现价格 / 200周均线 / Delta Cap / 幂律中轨） |
 | `GET /api/cycle-overlay` | 周期叠加数据。参数：`indicator_id`（默认 `mvrv`）、`anchor_set`、`months_before`、`months_after`、`step` |
+| `GET /api/cycle-falsify` | 周期规律证伪检验。参数：`indicator_id`、`anchor_set`、`months_before`、`months_after`、`widths`（如 `30,60,90`）、`n_perm`（置换次数，默认 500） |
+| `GET /api/price-cycle-test` | 日线价格严格检验。参数：`anchor_set`、`horizons`（如 `30,60,90,180`）、`n_perm`（默认 1000）、`n_surr`（谱检验替代序列数，默认 300） |
 | `GET /api/health` | 健康检查与最近一次 ETL 状态 |
 | `GET /api/etl-runs` | ETL 运行日志（行数、耗时、状态） |
 

@@ -522,3 +522,22 @@ code {
   .chart-toolbar { gap: 10px; }
   .toolbar-group { gap: 5px; }
 }
+
+/* ---------- 周期规律统计检验（证伪面板 / 价格检验） ---------- */
+.cycle-stats { display: grid; gap: 16px; }
+.cycle-stats h2 { margin: 0 0 12px; font-size: 15px; }
+.stats-h3 {
+  margin: 20px 0 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.cycle-stats .chart-toolbar { margin-top: 10px; padding-bottom: 10px; }
+.cycle-stats .alert {
+  display: block;            /* 结论是整段文字，flex 会把「结论：」挤成一列 */
+  margin-top: 14px;
+  line-height: 1.75;
+}
+.cycle-table tbody th { width: 1%; white-space: nowrap; }
+.verdict.warn { background: rgba(245, 158, 11, 0.16); color: var(--warn); }
+.verdict.muted { background: rgba(148, 163, 184, 0.14); color: var(--text-dim); }
