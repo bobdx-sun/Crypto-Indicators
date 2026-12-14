@@ -1,7 +1,7 @@
 # .github/workflows/daily_update.yml — 每日数据更新（规格书 §9 CI/CD）
 #
 # 触发：每天北京时间 08:00（UTC 00:00），也可手动触发。
-# 流程：拉取增量数据 → 校验新鲜度 → 构建前端 → （可选）部署 → 失败告警。
+# 流程：拉取增量数据（BTC + ETH）→ 校验新鲜度 → 构建前端 → （可选）部署 → 失败告警。
 #
 # 需要的 Secrets（均为可选，缺省时对应步骤自动跳过）：
 #   VERCEL_TOKEN / VERCEL_ORG_ID / VERCEL_PROJECT_ID   部署到 Vercel
@@ -64,39 +64,61 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data
-          key: btc-db-${{ github.run_id }}
+          key: indicators-db-${{ github.run_id }}
+          # 旧缓存用 btc-db- 前缀（当时只跑 BTC），保留以便首次运行时不必全量重拉
           restore-keys: |
+            indicators-db-
             btc-db-
 
-      - name: Run ETL
+      # 两个资产顺序执行、fail-fast：任一失败即中断并告警。
+      # pipefail 必须显式开：默认的 `bash -e` 下 `python ... | tee` 取的是 tee 的退出码，
+      # ETL 报错会被吞掉。
+      - name: Run ETL (BTC)
         env:
           BTC_DB_PATH: ${{ github.workspace }}/data/btc_indicators.db
         run: |
+          set -o pipefail
           MODE="${{ inputs.mode || 'auto' }}"
-          python backend/etl.py --mode "$MODE" | tee etl_run.log
+          python backend/etl.py --asset btc --mode "$MODE" | tee etl_btc.log
+
+      - name: Run ETL (ETH)
+        env:
+          ETH_DB_PATH: ${{ github.workspace }}/data/eth_indicators.db
+        run: |
+          set -o pipefail
+          MODE="${{ inputs.mode || 'auto' }}"
+          python backend/etl.py --asset eth --mode "$MODE" | tee etl_eth.log
 
       - name: Verify data freshness
         env:
           BTC_DB_PATH: ${{ github.workspace }}/data/btc_indicators.db
+          ETH_DB_PATH: ${{ github.workspace }}/data/eth_indicators.db
         run: |
-          python backend/etl.py --check
+          python backend/etl.py --check --asset btc
+          python backend/etl.py --check --asset eth
           python - <<'PY'
           import os, sys, sqlite3
-          from datetime import date, datetime, timedelta
-          db = os.environ.get("BTC_DB_PATH", "data/btc_indicators.db")
-          conn = sqlite3.connect(db)
-          row = conn.execute("SELECT MAX(date) FROM derived_indicators").fetchone()
-          latest = row[0] if row else None
-          print(f"派生指标最新日期: {latest}")
-          if not latest:
-              print("::error::数据库为空，ETL 未产出数据")
-              sys.exit(1)
-          stale_days = (date.today() - datetime.fromisoformat(latest).date()).days
-          print(f"数据滞后 {stale_days} 天")
-          # §9 监控：连续 3 天数据缺失 → 失败并触发告警
-          if stale_days >= 3:
-              print(f"::error::数据已滞后 {stale_days} 天（>=3 天），请检查 Coin Metrics API")
-              sys.exit(1)
+          from datetime import date, datetime
+
+          failed = False
+          for asset in ("btc", "eth"):
+              db = os.environ.get(f"{asset.upper()}_DB_PATH", f"data/{asset}_indicators.db")
+              conn = sqlite3.connect(db)
+              row = conn.execute("SELECT MAX(date) FROM derived_indicators").fetchone()
+              conn.close()
+              latest = row[0] if row else None
+              print(f"[{asset}] 派生指标最新日期: {latest}")
+              if not latest:
+                  print(f"::error::[{asset}] 数据库为空，ETL 未产出数据")
+                  failed = True
+                  continue
+              stale_days = (date.today() - datetime.fromisoformat(latest).date()).days
+              print(f"[{asset}] 数据滞后 {stale_days} 天")
+              # §9 监控：连续 3 天数据缺失 → 失败并触发告警
+              if stale_days >= 3:
+                  print(f"::error::[{asset}] 数据已滞后 {stale_days} 天（>=3 天），请检查 Coin Metrics API")
+                  failed = True
+          sys.exit(1 if failed else 0)
           PY
 
       - name: Upload ETL log
@@ -104,7 +126,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: etl-log-${{ github.run_id }}
-          path: etl_run.log
+          path: |
+            etl_btc.log
+            etl_eth.log
+          if-no-files-found: ignore
           retention-days: 30
 
       - name: Setup Node
@@ -133,7 +158,7 @@ jobs:
           server_port: ${{ env.SMTP_PORT }}
           username: ${{ env.SMTP_USER }}
           password: ${{ env.SMTP_PASS }}
-          subject: '⚠️ BTC 链上指标数据更新失败'
+          subject: '⚠️ 链上指标数据更新失败（BTC / ETH）'
           to: ${{ env.ALERT_TO }}
           from: ${{ env.SMTP_USER }}
           body: |
