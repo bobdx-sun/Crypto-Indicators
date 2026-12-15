@@ -301,10 +301,31 @@ def get_summary(asset: str | None = Query(None, description="btc | eth，缺省 
     date, values, price, score_price = _latest_values(a)
     scores = compute_scores({k: v for k, v in values.items() if v is not None}, score_price)
 
+    # 最近一次 ETL 运行（不论成败）。时间带上时区偏移，前端才能按访问者本地时区显示
+    # （本机是 +08:00，GitHub Actions 跑导出时是 +00:00）。status 单独给，
+    # 前端据此区分「成功」和「失败」，不把失败的那次说成已更新。
+    updated_at = None
+    updated_status = None
+    try:
+        last = db.get_last_run(db_path)
+        if last:
+            ts = last.get("finished_at") or last.get("started_at")
+            if ts:
+                try:
+                    updated_at = datetime.fromisoformat(ts).astimezone().isoformat(timespec="seconds")
+                except ValueError:
+                    updated_at = ts
+            updated_status = last.get("status")
+    except Exception:  # noqa: BLE001 - 缺表或旧库都不该让首页 500
+        updated_at = None
+        updated_status = None
+
     return {
         "asset": a,
         "asset_info": ASSETS[a],
         "date": date,
+        "updated_at": updated_at,
+        "updated_status": updated_status,
         "price_usd": price,
         "score_price_usd": score_price,
         "count": len(items),
@@ -551,7 +572,10 @@ if FRONTEND_DIST.exists():
             return FileResponse(str(target))
         index = FRONTEND_DIST / "index.html"
         if index.is_file():
-            return FileResponse(str(index))
+            # index.html 里引用的是带哈希的 JS/CSS，改前端后文件名会变。
+            # 不让它被缓存，否则浏览器会一直拿旧 index.html 去请求已经不存在的旧 bundle。
+            # /assets 下的哈希文件本身可以长期缓存。
+            return FileResponse(str(index), headers={"Cache-Control": "no-cache, must-revalidate"})
         return JSONResponse({"message": "前端尚未构建，请运行 cd frontend && npm run build"},
                             status_code=503)
 else:

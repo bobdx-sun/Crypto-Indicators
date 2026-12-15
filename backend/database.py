@@ -435,6 +435,17 @@ def get_recent_runs(limit: int = 14, db_path: Path | None = None) -> list[dict[s
     return [dict(r) for r in rows]
 
 
+def get_last_run(db_path: Path | None = None) -> dict[str, Any] | None:
+    """最近一次 ETL 运行（不论成败），用于页面上的「最后运行于」。
+
+    不筛 status：页面上要显示的是「最近一次跑的时间」。状态单独由 status 字段
+    带出去，前端据此标注成功/失败，避免把失败的那次说成「已更新」。
+    """
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM etl_runs ORDER BY id DESC LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
 # --------------------------------------------------------------------------
 # CLI：python database.py init
 # --------------------------------------------------------------------------

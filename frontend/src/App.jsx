@@ -151,6 +151,34 @@ export default function App() {
     [allIndicators, selectedId]
   )
 
+  // 最后一次运行时间：后端给的是带时区偏移的 ISO（本地跑是 +08:00，CI 导出是 +00:00），
+  // 这里统一按访问者本地时区显示，线上线下看到的都是自己的本地时间。
+  const updatedText = useMemo(() => {
+    const ts = summary?.updated_at
+    if (!ts) return null
+    const d = new Date(ts)
+    if (Number.isNaN(d.getTime())) return ts
+    return d.toLocaleString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+  }, [summary?.updated_at])
+
+  // 状态单独显示：失败的那次不能显示成「已更新」，正在跑的那次标成运行中。
+  const updatedStatus = summary?.updated_status
+  const statusLabel =
+    updatedStatus === 'success'
+      ? '成功'
+      : updatedStatus === 'failed'
+      ? '失败'
+      : updatedStatus === 'running'
+      ? '运行中'
+      : null
+
   return (
     <div className="app">
       <Navbar
@@ -202,7 +230,9 @@ export default function App() {
               周期叠加（三线合一）
             </button>
             <div className="hero-note">
-              数据每日北京时间 09:30 自动更新（GitHub Actions）
+              {updatedText
+                ? `最后运行：${updatedText}${statusLabel ? `（${statusLabel}）` : ''}`
+                : '暂无运行记录'}
             </div>
           </section>
 
