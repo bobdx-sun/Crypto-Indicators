@@ -24,11 +24,14 @@ if not exist "%PY%" set "PY=python"
 if not exist logs mkdir logs
 set "LOG=logs\local_etl.log"
 
+REM ETL mode: auto (default) | incr | full. boot_run.ps1 sets ETL_MODE explicitly.
+if not defined ETL_MODE set "ETL_MODE=auto"
+
 echo [%DATE% %TIME%] ===== start (python: %PY%) =====>> "%LOG%"
 
 for %%A in (btc eth) do (
   echo [%DATE% %TIME%] --- %%A --- >> "%LOG%"
-  "%PY%" backend\etl.py --asset %%A --mode auto >> "%LOG%" 2>&1
+  "%PY%" backend\etl.py --asset %%A --mode %ETL_MODE% >> "%LOG%" 2>&1
   if errorlevel 1 (
     echo [%DATE% %TIME%] FAILED: %%A ETL returned a non-zero exit code >> "%LOG%"
     echo [%DATE% %TIME%] ===== end with error ===== >> "%LOG%"

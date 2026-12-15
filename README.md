@@ -178,6 +178,47 @@ python backend/main.py                # 后端 :8000
 cd frontend && npm run dev            # 前端 :5173，/api 自动代理到 8000
 ```
 
+### 5. 开机自启（本机）
+
+计划任务 **CryptoIndicatorsServer** 在每次登录时运行 `boot_run.bat`（与 ETL 任务
+`CryptoIndicatorsDailyETL` 一样是「只使用交互方式」，不存密码）。它按顺序做四件事，
+并把全过程写进 `logs/boot_run.log`：
+
+| 步骤 | 做什么 | 没网时 |
+|---|---|---|
+| 0 NETWORK | 检测 `api.github.com` / `community-api.coinmetrics.io` 是否可达，最多等 3 分钟 | 启动后台守护 `boot_net_wait.ps1`（最多等 6 小时） |
+| 1 ETL | 跑 `local_daily_update.bat`（BTC + ETH），解析 `logs/local_etl.log` 最后一次运行 | 跳过（ETL 要拉 Coin Metrics） |
+| 2 SERVER | 跑 `start_server.bat` 起 uvicorn（:8000），再做健康检查 | 照常启动（本地看板不需要网） |
+| 3 GITHUB | 用 `workflow_dispatch` 触发线上 Daily Data Update，并起 `boot_ci_poll.ps1` 记录 CI 结果 | 交给守护进程，联网后自动触发 |
+
+**完整运行记录**：`logs/boot_run.log`，每次一段，包含主机/上次开机时间/Python/git commit/数据库大小、
+BTC 与 ETH 各自的模式、宽表行数、拉取行数、派生写入行数、耗时，服务 PID 与 HTTP 健康检查、
+`/api/summary` 的数据日期与抄底/逃顶得分，以及 GitHub run id、URL、最终结论（失败时列出失败步骤名）。
+
+```bash
+# 手动跑一遍（跳过登录延迟、不碰 GitHub）
+set BOOT_SKIP_GH=1 && boot_run.bat
+
+# 只起服务，不跑 ETL 也不碰 GitHub
+SKIP_DELAY=1 start_server.bat
+```
+
+环境变量（都可省略）：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `BOOT_ETL_MODE` | `auto` | 传给 ETL 的模式：`auto` / `incr` / `full` |
+| `BOOT_NET_WAIT_MIN` | `3` | 开机时等网络的上限（分钟），超时转守护进程 |
+| `BOOT_SKIP_GH` | — | 设为 `1` 时不触发 GitHub |
+| `BOOT_FORCE_OFFLINE` | — | 设为 `1` 时假装没网，用来演练「联网后再触发」这条路径 |
+
+- 单实例保护：两个 boot run 同时跑时，后者直接退出，不会重复跑 ETL 或重复触发 workflow。
+- 日志：`logs/boot_run.log`（总记录）、`logs/server.log` + `logs/server_uvicorn*.log`（服务）、
+  `logs/local_etl.log`（ETL），都在 `.gitignore` 的 `*.log` 范围内。
+- 查看/管理任务：`schtasks /Query /TN CryptoIndicatorsServer /V /FO LIST`；
+  关闭自启：`schtasks /Change /TN CryptoIndicatorsServer /DISABLE`。
+- 只在**登录后**启动（不存密码，所以未登录时不会运行），与 ETL 任务一致。
+
 ---
 
 ## 一键部署（Docker）
