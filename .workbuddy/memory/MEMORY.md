@@ -9,7 +9,10 @@
 零成本双轨，两套数据互不同步：
 
 1. **本机**：FastAPI 实时模式，参数随便调。数据由 Windows 计划任务 `CryptoIndicatorsDailyETL`
-   每天 09:00 跑 `local_daily_update.bat` 更新（Interactive 登录类型，不存密码；`StartWhenAvailable` 补跑）。
+   每天 09:30 跑 `local_daily_update.bat` 更新（Interactive 登录类型，不存密码；`StartWhenAvailable` 补跑）。
+   开机流程由计划任务 `CryptoIndicatorsServer`（2026-12-15 新增）登录时跑 `boot_run.bat`：
+   网络检测 → ETL → 起服务(:8000) → 触发 GitHub workflow → 写 `logs/boot_run.log`；
+   没网时 ETL/GitHub 跳过，交给 `boot_net_wait.ps1` 守护（最多 6 小时）联网后自动触发。
 2. **线上 GitHub Pages**（公开仓库免费）：没有后端，`backend/export_static.py` 在构建期把所有接口响应
    导出成 JSON 写进 `frontend/public/api/`（gitignore），前端以 `VITE_STATIC=1` 构建后直接读文件。
    CI 每天 08:00 跑 ETL → 导出 → 构建 → 发布。
