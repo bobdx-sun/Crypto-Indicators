@@ -5,6 +5,18 @@
 
 > ⚠️ 本项目所有指标均为历史规律总结，**不构成任何投资建议**。加密货币市场具有高度不确定性，过去的表现不代表未来结果。
 
+<div align="center">
+
+[![在线看板](https://img.shields.io/badge/在线看板-bobdx--sun.github.io-5b8def?style=for-the-badge)](https://bobdx-sun.github.io/Crypto-Indicators/)
+[![手动更新数据](https://img.shields.io/badge/手动更新数据-Run%20workflow-2ea043?style=for-the-badge)](https://github.com/bobdx-sun/Crypto-Indicators/actions/workflows/daily_update.yml)
+
+[![每日更新状态](https://github.com/bobdx-sun/Crypto-Indicators/actions/workflows/daily_update.yml/badge.svg)](https://github.com/bobdx-sun/Crypto-Indicators/actions/workflows/daily_update.yml)
+
+</div>
+
+> 点上面绿色的 **手动更新数据** 会跳到 Actions 的 workflow 页面，再点右上角 **Run workflow**（需已登录 GitHub）
+> 即可立刻跑一遍 ETL + 导出 + 发布，约 3 分钟。
+
 ---
 
 ## 功能特性
@@ -347,6 +359,29 @@ npx vite preview                                # 或用任意静态服务器
 
 ---
 
+## 手动刷新数据（按钮）
+
+不想等每天 09:30 的定时任务时，可以手动立刻拉一次。
+
+| 入口 | 行为 |
+|---|---|
+| **本机页面**（`http://localhost:8000`）hero 区的「立即拉取最新数据」 | 调 `POST /api/etl/run`，后端起子进程依次跑 BTC / ETH 增量 ETL，前端每 2 秒轮询 `GET /api/etl/status`，跑完自动重载页面数据 |
+| **线上静态站**的「手动更新数据 ↗」 | 线上没有后端，按钮跳转到 GitHub Actions 的 workflow 页面，在那里点 **Run workflow** |
+| **README 顶部**的绿色徽章 | 同上，跳转到 Actions 的 workflow 页面 |
+
+说明：
+
+- **为什么线上不做成一键触发**：GitHub 的 `workflow_dispatch` 需要带 token 的 API 调用，
+  而静态站是公开的，token 放进去等于泄露。跳转 + 手点是唯一安全的做法。
+- **本机按钮只允许本机触发**：端点会校验请求来自 `127.0.0.1` / `::1`，其他来源返回 403。
+  想让局域网内其他设备也能点，启动服务时设 `ALLOW_REMOTE_ETL=1`。
+- **不会重复跑**：同一时刻只允许一个 ETL，重复点击返回 409，按钮显示「已有任务在运行，等待完成…」。
+- **日志照常写**：手动触发的输出按 `local_daily_update.bat` 的格式追加进 `logs/local_etl.log`
+  （`===== start` / `--- btc ---` / `--- eth ---` / `===== done`），和定时任务共用同一个日志。
+- **耗时**：增量约 25–40 秒（网络正常时）；全量（`mode=full`）仍需 3–5 分钟，页面按钮固定用 `auto`。
+
+---
+
 ## 环境变量
 
 | 变量 | 默认值 | 说明 |
@@ -360,6 +395,7 @@ npx vite preview                                # 或用任意静态服务器
 | `VITE_STATIC` | — | 设为 `1` 时前端走静态 JSON，不请求后端（GitHub Pages 构建用） |
 | `VITE_BASE` | `/` | vite 的 `base`，Pages 项目站点填 `/<仓库名>/`（构建时注入） |
 | `PYTHON_EXE` | — | `local_daily_update.bat` 优先使用的 Python 解释器路径 |
+| `ALLOW_REMOTE_ETL` | — | 设为 `1` 时允许非本机（局域网）请求触发 `POST /api/etl/run`；默认只接受 loopback |
 
 无需任何 API Key —— Coin Metrics 社区版可匿名访问。
 
@@ -384,6 +420,8 @@ npx vite preview                                # 或用任意静态服务器
 | `GET /api/price-cycle-test` | 日线价格严格检验。参数：`anchor_set`、`horizons`（如 `30,60,90,180`）、`n_perm`（默认 1000）、`n_surr`（谱检验替代序列数，默认 300） |
 | `GET /api/health` | 健康检查与最近一次 ETL 状态 |
 | `GET /api/etl-runs` | ETL 运行日志（行数、耗时、状态） |
+| `POST /api/etl/run` | 手动触发一次 BTC + ETH 的 ETL（`?mode=auto\|incr\|full`）。仅限本机来源；已有任务在跑返回 409 |
+| `GET /api/etl/status` | 手动触发的 ETL 进度：`running` / `success` / `failed`，以及每个资产的拉取行数与耗时 |
 
 **抄底得分规则**：`price < realised_price`、`mvrv_zscore ≤ 0`、`puell_multiple < 0.5`、`netflow_7d_ma < 0`
 **逃顶得分规则**：`mvrv > 3.5`、`nvt_signal > 150`、`netflow_7d_ma > 0`、`price_address_divergence > 0.1`

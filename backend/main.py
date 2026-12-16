@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import database as db                                        # noqa: E402
 import cycle_overlay as cyc                                  # noqa: E402
 import cycle_stats as cstat                                  # noqa: E402
+import etl_runner                                            # noqa: E402
 from indicators_calc import compute_scores                  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -50,7 +51,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_credentials=False,
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -417,6 +418,44 @@ def get_etl_runs(limit: int = Query(14, ge=1, le=90),
     """§9 监控：ETL 运行日志。"""
     a = _resolve_asset(asset)
     return {"asset": a, "runs": db.get_recent_runs(limit, db.db_path_for(a))}
+
+
+# --------------------------------------------------------------------------
+# 手动触发 ETL（页面上的「立即拉取最新数据」按钮）
+# --------------------------------------------------------------------------
+
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def _require_local(request: Request) -> None:
+    """
+    ETL 会写本机数据库并发起外网请求，只允许本机触发。
+    想在局域网内其他设备上也能点，设置环境变量 ALLOW_REMOTE_ETL=1。
+    """
+    if os.environ.get("ALLOW_REMOTE_ETL") == "1":
+        return
+    host = (request.client.host if request.client else "") or ""
+    if host not in _LOOPBACK:
+        raise HTTPException(status_code=403,
+                            detail="手动触发 ETL 仅限本机访问（局域网设备请设置 ALLOW_REMOTE_ETL=1）")
+
+
+@app.post("/api/etl/run")
+def trigger_etl(request: Request,
+                mode: str = Query("auto", description="auto | incr | full")) -> dict:
+    """后台启动一次 BTC + ETH 的 ETL，立即返回；用 /api/etl/status 轮询结果。"""
+    _require_local(request)
+    ok, payload = etl_runner.start(mode)
+    if not ok:
+        # 已有任务在跑：返回 409，前端据此提示「正在运行」
+        raise HTTPException(status_code=409, detail=payload.get("error", "已有 ETL 正在运行"))
+    return payload
+
+
+@app.get("/api/etl/status")
+def etl_status() -> dict:
+    """手动触发的 ETL 进度（running / success / failed，以及每个资产的行数）。"""
+    return etl_runner.get_state()
 
 
 @app.get("/api/cycle-overlay")

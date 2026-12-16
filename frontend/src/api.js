@@ -185,6 +185,41 @@ export function onAssetChange(fn) {
 /** 是否运行在静态模式（组件可据此隐藏「重新计算」之类的交互） */
 export const isStaticMode = STATIC
 
+// --------------------------------------------------------------------------
+// 手动触发 ETL（仅实时模式；静态站没有后端，按钮会改成跳转 GitHub Actions）
+// --------------------------------------------------------------------------
+
+async function postJson(path) {
+  const res = await fetch(`${API_BASE}${path}`, { method: 'POST' })
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`
+    try {
+      const body = await res.json()
+      detail = body.detail || detail
+    } catch {
+      /* 响应不是 JSON，保留状态码 */
+    }
+    const err = new Error(detail)
+    err.status = res.status
+    throw err
+  }
+  return res.json()
+}
+
+/** 触发一次 BTC + ETH 的 ETL。已有任务在跑时后端返回 409（err.status === 409）。 */
+export async function runEtl(mode = 'auto') {
+  if (STATIC) throw new Error('静态模式没有后端，无法触发 ETL')
+  return postJson(`/etl/run?mode=${encodeURIComponent(mode)}`)
+}
+
+/** 轮询手动触发的 ETL 进度 */
+export async function getEtlStatus() {
+  if (STATIC) throw new Error('静态模式没有后端')
+  const res = await fetch(`${API_BASE}/etl/status`)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}
+
 export const api = {
   /** 可用资产列表（前端据此决定是否显示切换器） */
   getAssets: () => request('/assets'),

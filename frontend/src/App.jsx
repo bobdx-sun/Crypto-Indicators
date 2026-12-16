@@ -17,6 +17,7 @@ import SummaryGrid from './components/SummaryGrid'
 import IndicatorList from './components/IndicatorList'
 import IndicatorDetail from './components/IndicatorDetail'
 import CycleOverlayPanel from './components/CycleOverlayPanel'
+import RefreshButton from './components/RefreshButton'
 import { FooterDisclaimer } from './components/Disclaimer'
 
 /** 周期叠加视图在 URL hash 中的占位符 */
@@ -229,6 +230,15 @@ export default function App() {
             >
               周期叠加（三线合一）
             </button>
+            <RefreshButton
+              onDone={() => {
+                loadSummary()
+                api
+                  .getAssets()
+                  .then((res) => setAssets(res.assets || []))
+                  .catch(() => {})
+              }}
+            />
             <div className="hero-note">
               {updatedText
                 ? `最后运行：${updatedText}${statusLabel ? `（${statusLabel}）` : ''}`
