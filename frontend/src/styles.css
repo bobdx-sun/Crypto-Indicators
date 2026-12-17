@@ -460,6 +460,8 @@ code {
   padding: 4px 11px; font-size: 12px; cursor: pointer;
 }
 .chip:hover { border-color: var(--border-strong); color: var(--text); }
+.chip:disabled { opacity: .45; cursor: default; }
+.chip:disabled:hover { border-color: var(--border); color: var(--text-dim); }
 .chip-active {
   background: rgba(91, 141, 239, 0.18);
   border-color: rgba(91, 141, 239, 0.5);

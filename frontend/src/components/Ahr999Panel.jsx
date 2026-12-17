@@ -45,10 +45,15 @@ export default function Ahr999Panel({ asset = 'btc', disclaimer }) {
   const [showValuation, setShowValuation] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  // 当前缩放窗口（毫秒时间戳）；null = 全量
+  const [range, setRange] = useState(null)
+  // 手动复位缩放窗口的计数（并入 resetKey，变化时图表回到全量）
+  const [resetToken, setResetToken] = useState(0)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setRange(null)
     try {
       // 四份数据并行拉取；价格不在派生指标里，从 overlays 取
       const [ahrRes, costRes, valRes, ovRes] = await Promise.all([
@@ -72,9 +77,16 @@ export default function Ahr999Panel({ asset = 'btc', disclaimer }) {
     load()
   }, [load])
 
-  // 三档区间的天数统计（与公开页面的「X 天」口径一致：按全部有效交易日计）
+  // 三档区间的天数统计（与公开页面的「X 天」口径一致：按有效交易日计）。
+  // range 非空时只统计当前缩放窗口内的交易日，因此拖动/缩放图表后数字会跟着变。
   const stats = useMemo(() => {
-    const valid = ahr.filter((d) => d.value !== null && d.value !== undefined)
+    const allValid = ahr.filter((d) => d.value !== null && d.value !== undefined)
+    const valid = range
+      ? allValid.filter((d) => {
+          const ts = Date.parse(d.date)
+          return Number.isFinite(ts) && ts >= range.startTs && ts <= range.endTs
+        })
+      : allValid
     const above = valid.filter((d) => d.value > DCA_THRESHOLD).length
     const mid = valid.filter(
       (d) => d.value >= BOTTOM_THRESHOLD && d.value <= DCA_THRESHOLD
@@ -92,8 +104,10 @@ export default function Ahr999Panel({ asset = 'btc', disclaimer }) {
       belowPct: pct(below),
       start: valid.length ? valid[0].date : null,
       end: valid.length ? valid[valid.length - 1].date : null,
+      windowed: Boolean(range),
+      allTotal: allValid.length,
     }
-  }, [ahr])
+  }, [ahr, range])
 
   const latestAhr = useMemo(() => lastValid(ahr), [ahr])
   const latestPrice = useMemo(() => lastValid(price), [price])
@@ -144,6 +158,17 @@ export default function Ahr999Panel({ asset = 'btc', disclaimer }) {
               {showValuation ? '显示' : '隐藏'}
             </button>
           </div>
+          <div className="toolbar-group">
+            <span className="toolbar-label">时间窗口</span>
+            <button
+              className="chip"
+              onClick={() => setResetToken((n) => n + 1)}
+              disabled={!range}
+              title="把缩放窗口还原到全量历史"
+            >
+              重置窗口
+            </button>
+          </div>
         </div>
 
         <div className="chart-status">
@@ -192,6 +217,8 @@ export default function Ahr999Panel({ asset = 'btc', disclaimer }) {
           logScale={logScale}
           showValuation={showValuation}
           height={520}
+          resetKey={`${ahr.length}:${ahr[0]?.date || ''}:${ahr[ahr.length - 1]?.date || ''}:${resetToken}`}
+          onRangeChange={setRange}
         />
 
         <div className="chart-legend-note">
@@ -202,7 +229,7 @@ export default function Ahr999Panel({ asset = 'btc', disclaimer }) {
           </span>
         </div>
 
-        {/* 三档区间天数统计 */}
+        {/* 三档区间天数统计（跟随当前缩放窗口） */}
         <div className="ahr-stats">
           <div className="ahr-stat">
             <span className="ahr-stat-label">ahr999囤币指标 &gt; 1.2</span>
@@ -221,8 +248,12 @@ export default function Ahr999Panel({ asset = 'btc', disclaimer }) {
           </div>
         </div>
         <p className="cycle-note">
-          统计区间：{stats.start || '—'} ~ {stats.end || '—'}，共 {stats.total} 个有效交易日
-          （需 200 个交易日样本，2011 年 2 月之前无值）。
+          {stats.total
+            ? `统计区间：${stats.start} ~ ${stats.end}，共 ${stats.total} 个有效交易日`
+            : '当前时间窗口内没有有效数据'}
+          {stats.windowed
+            ? `（已按图表缩放窗口统计，全量共 ${stats.allTotal} 天；拖动下方滑块或点「重置窗口」可还原）`
+            : '（全量区间；需 200 个交易日样本，2011 年 2 月之前无值）。'}
         </p>
 
         <CardDisclaimer text={disclaimer} />
