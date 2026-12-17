@@ -8,7 +8,7 @@
 const MESSAGES = {
   'zh-CN': {
     siteTitle: '链上指标看板',
-    siteSubtitle: 'BTC / ETH · 42 个链上指标 · 数据每日更新',
+    siteSubtitle: 'BTC / ETH · 链上指标 · 数据每日更新',
     searchPlaceholder: '搜索指标名称 / 英文名 / 公式…',
     allLayers: '全部分类',
     latestData: '最新数据',

@@ -17,11 +17,14 @@ import SummaryGrid from './components/SummaryGrid'
 import IndicatorList from './components/IndicatorList'
 import IndicatorDetail from './components/IndicatorDetail'
 import CycleOverlayPanel from './components/CycleOverlayPanel'
+import Ahr999Panel from './components/Ahr999Panel'
 import RefreshButton from './components/RefreshButton'
 import { FooterDisclaimer } from './components/Disclaimer'
 
 /** 周期叠加视图在 URL hash 中的占位符 */
 const CYCLE_HASH = 'cycle'
+/** AHR999 面板在 URL hash 中的占位符 */
+const AHR_HASH = 'ahr999'
 
 export default function App() {
   const [summary, setSummary] = useState(null)
@@ -34,6 +37,8 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   // 周期叠加视图（「三线合一」）与指标详情互斥
   const [cycleView, setCycleView] = useState(false)
+  // AHR999 面板同样与上面两者互斥（仅 BTC 有该指标）
+  const [ahrView, setAhrView] = useState(false)
 
   // 资产列表与当前资产
   const [assets, setAssets] = useState([])
@@ -86,8 +91,14 @@ export default function App() {
       // #cycle 或 #cycle/<锚点集 id>（如 #cycle/halving）都进周期叠加视图
       if (h === CYCLE_HASH || h.startsWith(`${CYCLE_HASH}/`)) {
         setCycleView(true)
+        setAhrView(false)
+        setSelectedId(null)
+      } else if (h === AHR_HASH) {
+        setAhrView(true)
+        setCycleView(false)
         setSelectedId(null)
       } else if (h) {
+        setAhrView(false)
         setCycleView(false)
         setSelectedId(h)
       }
@@ -99,19 +110,29 @@ export default function App() {
 
   const selectIndicator = (id) => {
     setCycleView(false)
+    setAhrView(false)
     setSelectedId(id)
     window.location.hash = id
   }
 
   const openCycleView = () => {
     setSelectedId(null)
+    setAhrView(false)
     setCycleView(true)
     window.location.hash = CYCLE_HASH
+  }
+
+  const openAhrView = () => {
+    setSelectedId(null)
+    setCycleView(false)
+    setAhrView(true)
+    window.location.hash = AHR_HASH
   }
 
   const clearSelection = () => {
     setSelectedId(null)
     setCycleView(false)
+    setAhrView(false)
     window.location.hash = ''
   }
 
@@ -122,6 +143,7 @@ export default function App() {
     setAssetState(next)
     setSelectedId(null)
     setCycleView(false)
+    setAhrView(false)
     setLayer('')
     setSearch('')
     window.location.hash = ''
@@ -230,6 +252,15 @@ export default function App() {
             >
               周期叠加（三线合一）
             </button>
+            {asset === 'btc' && (
+              <button
+                className={`hero-btn${ahrView ? ' hero-btn-active' : ''}`}
+                onClick={() => (ahrView ? clearSelection() : openAhrView())}
+                title="ahr999 = (价格/200日定投成本) × (价格/指数增长估值)"
+              >
+                Ahr999 囤币指标
+              </button>
+            )}
             <RefreshButton
               onDone={() => {
                 loadSummary()
@@ -246,7 +277,9 @@ export default function App() {
             </div>
           </section>
 
-          {cycleView ? (
+          {ahrView ? (
+            <Ahr999Panel asset={asset} disclaimer={summary.disclaimer_card} />
+          ) : cycleView ? (
             <CycleOverlayPanel
               asset={asset}
               disclaimer={summary.disclaimer_card}

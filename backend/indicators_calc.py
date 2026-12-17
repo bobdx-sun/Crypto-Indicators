@@ -1,5 +1,5 @@
 """
-indicators_calc.py — 42 个派生指标的计算与信号判定
+indicators_calc.py — 派生指标的计算与信号判定（BTC 45 个 / ETH 42 个）
 
 对应规格书 §3 派生指标计算规则。
 全部计算在内存中基于 raw_metrics 透视角表完成，不重复存储原始数据（§3）。
@@ -95,7 +95,7 @@ def _wilder_rsi(close: pd.Series, period: int = 14) -> pd.Series:
 
 
 # --------------------------------------------------------------------------
-# L1 — 价格/时间衍生（10 个）
+# L1 — 价格/时间衍生（13 个，含 AHR999 三项）
 # --------------------------------------------------------------------------
 
 def calc_ma_200w(df: pd.DataFrame) -> pd.Series:
@@ -223,6 +223,57 @@ def calc_price_momentum_30d(df: pd.DataFrame) -> pd.Series:
     """公式：Price / Price.shift(30) - 1 —— 规格书 §3.1-10（单位 %）"""
     price = _col(df, "PriceUSD")
     return (_safe_div(price, price.shift(30)) - 1.0) * 100.0
+
+
+# --------------------------------------------------------------------------
+# AHR999 囤币指标（九神 ahr999，《囤比特币》2019）
+# --------------------------------------------------------------------------
+# 公式：ahr999 = (价格 / 200日定投成本) × (价格 / 指数增长估值)
+#   200日定投成本 = 近 200 日收盘价的几何平均。
+#       用几何平均而不是算术平均，是因为「每天定投固定金额」在低价时买到更多币，
+#       几何平均更接近真实定投成本（原作者与主流实现均如此）。
+#   指数增长估值 = 10^(5.84 × log10(币龄) − 17.01)，币龄 = 距创世日 2009-01-03 的天数。
+#       5.84 / −17.01 是原作者 2019 年发表时的拟合结果，此处按公开口径固定使用，
+#       不做每月重拟合（重拟合会让历史值随新数据漂移，不利于回溯比较）。
+# 区间：< 0.45 抄底；0.45–1.2 定投；> 1.2 偏高、不适合操作。
+# 注意：用户描述里说的是「价格与区块高度正相关」，但公开公式用的是「币龄（天数）」，
+# 二者高度相关，此处按原公式实现。
+AHR999_GENESIS = pd.Timestamp("2009-01-03")
+AHR999_SLOPE = 5.84
+AHR999_INTERCEPT = -17.01
+AHR999_BOTTOM = 0.45
+AHR999_TOP = 1.2
+
+
+def _dca_cost_200d(df: pd.DataFrame) -> pd.Series:
+    """近 200 日收盘价的几何平均（定投成本）。"""
+    price = _col(df, "PriceUSD")
+    log_price = np.log(price.where(price > 0))
+    return np.exp(log_price.rolling(200, min_periods=200).mean())
+
+
+def _ahr999_valuation(df: pd.DataFrame) -> pd.Series:
+    """指数增长估值（幂律拟合线，系数固定）。"""
+    days = np.asarray((df.index - AHR999_GENESIS).days, dtype="float64")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        log_days = np.log10(np.where(days > 0, days, np.nan))
+    return pd.Series(10 ** (AHR999_SLOPE * log_days + AHR999_INTERCEPT), index=df.index)
+
+
+def calc_dca_cost_200d(df: pd.DataFrame) -> pd.Series:
+    """公式：200 日收盘价几何平均 —— AHR999 的分母之一"""
+    return _dca_cost_200d(df)
+
+
+def calc_ahr999_valuation(df: pd.DataFrame) -> pd.Series:
+    """公式：10^(5.84 × log10(币龄) − 17.01) —— AHR999 的分母之一"""
+    return _ahr999_valuation(df)
+
+
+def calc_ahr999(df: pd.DataFrame) -> pd.Series:
+    """公式：(Price / 200日定投成本) × (Price / 指数增长估值)"""
+    price = _col(df, "PriceUSD")
+    return _safe_div(price, _dca_cost_200d(df)) * _safe_div(price, _ahr999_valuation(df))
 
 
 # --------------------------------------------------------------------------
@@ -534,6 +585,10 @@ CALCULATORS: dict[str, Callable[[pd.DataFrame], pd.Series]] = {
     "weekly_rsi": calc_weekly_rsi,
     "sharpe_ratio_1y": calc_sharpe_ratio_1y,
     "price_momentum_30d": calc_price_momentum_30d,
+    # AHR999 囤币指标及其两个分母（BTC 专属）
+    "ahr999": calc_ahr999,
+    "dca_cost_200d": calc_dca_cost_200d,
+    "ahr999_valuation": calc_ahr999_valuation,
     # L2
     "market_cap": calc_market_cap,
     "circulating_supply": calc_circulating_supply,
@@ -592,6 +647,8 @@ ETH_ONLY_CALCULATORS: dict[str, Callable[[pd.DataFrame], pd.Series]] = {
 #   - S2F / S2F 偏离：S2F 模型基于 BTC 2100 万硬顶与减半机制，ETH 供应无上限且已转 PoS
 #   - 彩虹带 / 幂律支撑线：模型系数由 BTC 全历史拟合，ETH 样本仅 ~10 年，
 #     彩虹带宽度为人为设定，对 ETH 无统计意义（与用户确认后移除）
+#   - AHR999 及其两个分母：5.84 / −17.01 是九神基于 BTC 全历史拟合的系数，
+#     且「币龄自 2009-01-03 起算」对 ETH 没有对应含义，直接套用会得到无意义的数值
 ETH_EXCLUDED = {
     "hashrate",
     "hash_ribbon",
@@ -600,6 +657,9 @@ ETH_EXCLUDED = {
     "s2f_deviation",
     "rainbow_chart",
     "power_law_support",
+    "ahr999",
+    "dca_cost_200d",
+    "ahr999_valuation",
 }
 
 
@@ -870,6 +930,14 @@ def judge_signal(indicator_id: str, value: float, ctx: dict,
             return "sell"
         return "neutral"
 
+    if indicator_id == "ahr999":
+        # < 0.45 抄底区间；0.45–1.2 定投区间；> 1.2 偏高、不适合操作
+        if value < AHR999_BOTTOM:
+            return "buy"
+        if value > AHR999_TOP:
+            return "sell"
+        return "neutral"
+
     # 基础指标无阈值 → 不标注信号
     return None
 
@@ -972,7 +1040,7 @@ def compute_all(df: pd.DataFrame,
                 asset: str = "btc") -> dict[str, pd.Series]:
     """
     基于原子指标宽表计算派生指标。
-    calculators 缺省时按 asset 选择指标集（BTC 42 个 / ETH 42 个含专属）。
+    calculators 缺省时按 asset 选择指标集（BTC 45 个 / ETH 42 个含专属）。
     单个指标失败不影响其他指标（§11.3 错误容忍）。
     """
     if calculators is None:
