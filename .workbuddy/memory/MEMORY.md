@@ -51,6 +51,13 @@
 - Pages 部署需要 `permissions: pages: write` + `id-token: write`，且仓库 Settings → Pages → Source 要选 GitHub Actions。
 - `VITE_BASE` 取自 `configure-pages` 的 `base_path` 输出（项目站点是 `/<仓库名>`，自定义域名是空串），末尾补 `/`。
 - Git Bash 下测静态构建要加 `MSYS_NO_PATHCONV=1`，否则 `/Crypto-Indicators/` 被 MSYS 转成 Windows 路径。
+- **没有 gh CLI、没有 GitHub token**，想立刻重跑 CI 只能靠 push 触发。`push.paths` 已覆盖
+  `backend/**`、`frontend/src/**`、`frontend/*.js`、`frontend/*.json`、`frontend/index.html`、
+  `tools/**`、`requirements.txt`、`.github/workflows/**` —— 改这些路径里的文件并 push 即可。
+- concurrency 是 `cancel-in-progress: true`（2026-12-21 改）。此前为 false，导致旧代码的排队运行
+  在新运行之后完成并**覆盖部署**（#28 覆盖 #29）。新运行会直接取消仍在跑的旧运行。
+- 「Verify completeness against source」步骤失败时会**先回补一次再校验**（最多 2 次），
+  仍不过才阻断导出部署 —— 源端当天数据分批滚动发布，ETL 跑完到校验之间常会又有新指标发布。
 
 ## 已知数据坑
 增量 ETL 的起点用**整表** `MAX(date)`（`etl.fetch_raw` 里 `max_date` 对所有指标共用），
@@ -71,6 +78,12 @@
 
 源端延迟 vs 真缺口：源端当天常常只发部分指标，落后一天属正常，明天增量自动补；
 只有「源端已有值但库里没有」才需要回补 —— 判据以 `verify_completeness.py` 为准。
+
+**源端当天数据是分批滚动发布的**（2026-12-20 一天内就发了三批）。所以本机与线上 CI
+在**不同时间**跑 ETL，必然拉到不同批次，两边「各自完整」不等于「彼此一致」。
+要比对必须用同口径逐指标逐日比：本机 `derived_indicators`（`value IS NOT NULL`）
+vs 线上 `https://bobdx-sun.github.io/Crypto-Indicators/api/{asset}/indicators/{id}/data.json`，
+并用响应头 `Last-Modified` 确认线上产物属于哪一次 CI 部署。
 
 本机抓取失败的三种历史形态（按报错区分）：
 - `ConnectionError(10053, '你的主机中的软件中止了一个已建立的连接。')` → 本机网络/杀软阻断。
