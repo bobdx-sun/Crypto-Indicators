@@ -17,6 +17,7 @@ on:
   schedule:
     # UTC 01:30 = 北京时间 09:30
     - cron: '30 1 * * *'
+  # 改了后端/前端/流程就重新跑一次，保证线上静态站与仓库代码一致、数据完整。
   workflow_dispatch:
     inputs:
       mode:
@@ -30,6 +31,17 @@ on:
         required: false
         default: false
         type: boolean
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/src/**'
+      - 'frontend/*.js'
+      - 'frontend/*.json'
+      - 'frontend/index.html'
+      - 'tools/**'
+      - 'requirements.txt'
+      - '.github/workflows/**'
 
 concurrency:
   group: daily-update
@@ -137,8 +149,20 @@ jobs:
           path: |
             etl_btc.log
             etl_eth.log
+            verify.log
           if-no-files-found: ignore
           retention-days: 30
+
+      # 逐日比对源端与本地：只有「源端已发布、本地却缺」才判失败。
+      # 源端还没发的日期不算缺口（重拉也拉不到），所以不会误报。
+      # 数据不完整就不该发布，因此这里失败会阻断后面的导出与部署。
+      - name: Verify completeness against source
+        env:
+          BTC_DB_PATH: ${{ github.workspace }}/data/btc_indicators.db
+          ETH_DB_PATH: ${{ github.workspace }}/data/eth_indicators.db
+        run: |
+          set -o pipefail
+          python tools/verify_completeness.py --days 14 | tee verify.log
 
       # 静态站的「后端」：把每个接口响应算好写成 JSON。
       # 统计检验（证伪面板 + 价格检验）占大头，约 4 分钟 / 7 MB。

@@ -437,9 +437,15 @@ npx vite preview                                # 或用任意静态服务器
 3. 计算派生指标（BTC 45 个 / ETH 42 个），写入 `derived_indicators` 表
 
 ### 每日增量
-1. 读取 `MAX(date)`，拉取 `[最新日期+1天, 昨天]` 的缺失数据
-2. 追加到 `raw_metrics`
-3. 重算派生指标（滚动窗口指标依赖长历史，因此整体重写更安全）
+1. **逐指标**读取各自的 `MAX(date)`，拉取 `[该指标最新日期+1天, 昨天]` 的缺失数据
+2. 同时扫描最近 `--gap-days`（默认 30）天内每个指标的缺失日期（无行或值为 NULL），
+   把起点前移到最早缺口日，一次请求同时补齐「尾部落后」和「中间的历史洞」
+3. 追加到 `raw_metrics`（upsert，源端历史修正值会覆盖旧值）
+4. 重算派生指标（滚动窗口指标依赖长历史，因此整体重写更安全）
+
+> 增量起点必须按指标算。用整表 `MAX(date)` 的话，只要表里有任一指标到了最新日期，
+> 其余落后指标就会被判「已是最新」而永远跳过 —— 某次抓取失败留下的洞不会再被后续增量补上。
+> 源端尚未发布的日期不会返回数据，所以缺口回补不会写入错误值。
 
 ### 错误处理
 - 网络失败重试 3 次，间隔 10 秒
@@ -452,10 +458,20 @@ npx vite preview                                # 或用任意静态服务器
 ```bash
 python backend/etl.py --mode auto     # 自动判断
 python backend/etl.py --mode full     # 强制全量重拉
-python backend/etl.py --mode incr     # 强制增量
+python backend/etl.py --mode incr     # 强制增量（含最近 30 天缺口回补）
 python backend/etl.py --recalc-only   # 不拉数据，仅重算派生指标
 python backend/etl.py --check         # 数据完整性检查
 python backend/database.py info       # 查看各表行数与最新日期
+
+# 缺口与区间
+python backend/etl.py --asset btc --gap-days 60          # 把缺口扫描范围放大到 60 天
+python backend/etl.py --asset btc --gap-days 0           # 关闭缺口回补（退化为纯尾部增量）
+python backend/etl.py --asset btc --start-date 2026-12-01 --end-date 2026-12-20
+python backend/etl.py --asset btc --metrics PriceUSD HashRate   # 只处理指定指标
+
+# 严格校验：逐日比对源端与本地，只有「源端已发布、本地却缺」才判失败
+python tools/verify_completeness.py --days 30
+python tools/verify_completeness.py --offline            # 只查本地派生指标断链
 ```
 
 ---

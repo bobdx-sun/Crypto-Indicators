@@ -53,8 +53,39 @@
 - Git Bash 下测静态构建要加 `MSYS_NO_PATHCONV=1`，否则 `/Crypto-Indicators/` 被 MSYS 转成 Windows 路径。
 
 ## 已知数据坑
-增量 ETL 从 `MAX(date)` 起算，**不会回补历史缺口**：源端某天只发了部分指标，那天会长期残缺，
-需要手工按日期区间重新 fetch + `--recalc-only` 重算。
+增量 ETL 的起点用**整表** `MAX(date)`（`etl.fetch_raw` 里 `max_date` 对所有指标共用），
+所以只要表里有任一指标到了最新日期，其余落后指标会被判「已是最新」而跳过 ——
+某次抓取失败留下的缺口**永远不会被后续增量补上**（12-16 / 12-17 / 12-21 都栽在这）。
+
+**已根治（2026-12-21）**：`etl.fetch_raw` 改为**逐指标** MAX(date) 起点，并扫描最近
+`--gap-days`（默认 30）天内每个指标的缺值日期，把起点前移到最早缺口日，一次请求同时补
+「尾部落后」+「中间历史洞」。强制区间用 `--start-date/--end-date`，只处理部分指标用 `--metrics`。
+`tools/backfill_raw.py` 已删除（能力并入 etl.py）。
+
+**完整性校验：`tools/verify_completeness.py`** — 逐日比对源端与本地，只把「源端有值、本地缺」
+判真缺口（源端未发布不算），另查派生指标断链与快照 NULL，有问题退出码 1。CI 里跑 `--days 14`，
+失败即阻断导出与部署。改动后端/前端/工具/流程的 push 也会触发一次完整 CI。
+
+注意用项目解释器 `C:\Users\bobdx\AppData\Local\Programs\Python\Python311\python.exe`
+（WorkBuddy 自带的 3.13 没装 requests/pandas）。
+
+源端延迟 vs 真缺口：源端当天常常只发部分指标，落后一天属正常，明天增量自动补；
+只有「源端已有值但库里没有」才需要回补 —— 判据以 `verify_completeness.py` 为准。
+
+本机抓取失败的三种历史形态（按报错区分）：
+- `ConnectionError(10053, '你的主机中的软件中止了一个已建立的连接。')` → 本机网络/杀软阻断。
+- `ProxyError ... 127.0.0.1:7890 WinError 10061 积极拒绝` → 环境变量里配了 Clash 代理但代理软件没开（2026-12-17）。
+- `NameResolutionError ... getaddrinfo failed` → DNS 解析不到 community-api.coinmetrics.io（2026-12-21，通常是瞬时网络抖动）。
+判成功不能只看 `===== done`：`===== done` 时也可能 18 个指标全 fetch 失败，
+必须同时确认日志里没有 `[fetch] ... 失败` 行，并核对 `raw_metrics` 里 PriceUSD 的最新日期。
+
+## 本机服务（:8000）没有守护 —— 已知缺陷（2026-12-21 发现）
+计划任务 `CryptoIndicatorsServer` 只在登录时触发一次，**没有「服务挂了就重启」的守护**：
+uvicorn 进程随会话/关机消失后不会自动拉起。2026-12-18 之后服务一直停着，直到 12-21 手动重启。
+开机时间 2026-12-15 10:43，期间未重启，所以登录触发也没再发生。
+需要时用 PowerShell 手工拉起（不要用 cmd /c，PowerShell 工具会拦）：
+`Start-Process <python.exe> -ArgumentList '-m','uvicorn','main:app','--app-dir','backend','--host','127.0.0.1','--port','8000' -WorkingDirectory <root> -WindowStyle Minimized -RedirectStandardOutput logs\server_uvicorn.log -RedirectStandardError logs\server_uvicorn.err.log`
+后续应加健康检查守护或改成开机自启。
 
 ## 周期叠加统计口径
 不做「预测成功概率」——只有 4 个周期、3 个历史配对。已实现的是证伪面板与日线价格严格检验
