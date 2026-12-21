@@ -158,13 +158,29 @@ jobs:
       # 逐日比对源端与本地：只有「源端已发布、本地却缺」才判失败。
       # 源端还没发的日期不算缺口（重拉也拉不到），所以不会误报。
       # 数据不完整就不该发布，因此这里失败会阻断后面的导出与部署。
+      #
+      # 源端当天的数据是陆续发布的（12-20 当天就分三批发出），
+      # ETL 跑完到校验之间可能又有新指标发布，所以校验不过时回补一次再校验，
+      # 避免因源端滚动发布而误阻断部署。
       - name: Verify completeness against source
         env:
           BTC_DB_PATH: ${{ github.workspace }}/data/btc_indicators.db
           ETH_DB_PATH: ${{ github.workspace }}/data/eth_indicators.db
         run: |
           set -o pipefail
-          python tools/verify_completeness.py --days 14 | tee verify.log
+          for attempt in 1 2; do
+            if python tools/verify_completeness.py --days 14 | tee verify.log; then
+              echo "完整性校验通过（第 $attempt 次）"
+              exit 0
+            fi
+            if [ "$attempt" = "2" ]; then
+              echo "::error::回补后仍有缺口，阻断导出与部署"
+              exit 1
+            fi
+            echo "第 1 次校验发现缺口，回补后重试"
+            python backend/etl.py --asset btc --mode incr | tee -a etl_btc.log
+            python backend/etl.py --asset eth --mode incr | tee -a etl_eth.log
+          done
 
       # 静态站的「后端」：把每个接口响应算好写成 JSON。
       # 统计检验（证伪面板 + 价格检验）占大头，约 4 分钟 / 7 MB。
