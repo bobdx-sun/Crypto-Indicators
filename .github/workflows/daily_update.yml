@@ -45,7 +45,9 @@ on:
 
 concurrency:
   group: daily-update
-  cancel-in-progress: false
+  # 必须取消旧运行：排队模式下，旧代码的运行会在新代码的运行之后完成，
+  # 用旧产物覆盖掉新部署（2026-12-21 #28 覆盖 #29 就是这样发生的）。
+  cancel-in-progress: true
 
 permissions:
   contents: read
